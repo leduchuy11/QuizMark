@@ -113,9 +113,6 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${ImagesApiFunction}"
       RetentionInDays: 14
 
-
-
-
 Outputs:
   BucketName:
     Description: "Name of the S3 bucket"
