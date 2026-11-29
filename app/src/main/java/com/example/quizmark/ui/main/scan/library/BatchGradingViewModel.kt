@@ -157,7 +157,7 @@ class BatchGradingViewModel @Inject constructor(
 
                     // Truyền ảnh CỦA OPENCV (đã có sẵn viền SBD/Mã đề) vào để vẽ tiếp đáp án
                     val finalPaintedBitmap = scanResult.processedBitmap?.let {
-                        drawAnswersOnImage(it, scanResult, uiList)
+                        drawAnswersOnImage(it, scanResult, uiList, isThpt)
                     }
 
                     // 5. ĐÓNG GÓI KẾT QUẢ VÀ LƯU OFFLINE
@@ -249,7 +249,7 @@ class BatchGradingViewModel @Inject constructor(
 
                     if (q.isError) wrong++
                     else if (q.selectedAnswer == null) blank++
-                    else if (q.selectedAnswer == realAns) correct++
+                    else if (com.example.quizmark.util.ThptAnswerUtils.samePart2(q.selectedAnswer, realAns)) correct++
                     else wrong++
                 }
                 in validP3Questions -> {
@@ -257,7 +257,7 @@ class BatchGradingViewModel @Inject constructor(
                     realAns = codeModel.part3[cau.toString()]
                     if (q.isError) wrong++
                     else if (q.selectedAnswer == null) blank++
-                    else if (q.selectedAnswer == realAns) { correct++; score += p3Weight }
+                    else if (com.example.quizmark.util.ThptAnswerUtils.samePart3(q.selectedAnswer, realAns)) { correct++; score += p3Weight }
                     else wrong++
                 }
             }
@@ -272,7 +272,7 @@ class BatchGradingViewModel @Inject constructor(
                 val cau = i + 1
                 val y = when (j) { 0 -> "a"; 1 -> "b"; 2 -> "c"; else -> "d" }
                 val realAns = codeModel.part2[cau.toString()]?.get(y)
-                if (studentAns != null && !p2Answers.find { it.questionNumber == qIndex }!!.isError && studentAns == realAns) {
+                if (studentAns != null && !p2Answers.find { it.questionNumber == qIndex }!!.isError && com.example.quizmark.util.ThptAnswerUtils.samePart2(studentAns, realAns)) {
                     correctPartsInCluster++
                 }
             }
@@ -309,13 +309,13 @@ class BatchGradingViewModel @Inject constructor(
                         val cau = (offset / 4) + 1
                         val y = when (offset % 4) { 0 -> "a"; 1 -> "b"; 2 -> "c"; else -> "d" }
                         correctAns = codeModel.part2[cau.toString()]?.get(y) ?: "?"
-                        val status = if (q.isError || q.selectedAnswer == null) AnswerStatus.BLANK else if (q.selectedAnswer == correctAns) AnswerStatus.CORRECT else AnswerStatus.WRONG
+                        val status = if (q.isError || q.selectedAnswer == null) AnswerStatus.BLANK else if (com.example.quizmark.util.ThptAnswerUtils.samePart2(q.selectedAnswer, correctAns)) AnswerStatus.CORRECT else AnswerStatus.WRONG
                         uiList.add(QuestionDetailUI("${cau}${y}", studentAns, correctAns, status))
                     }
                     in validP3 -> {
                         val cau = num - 72
                         correctAns = codeModel.part3[cau.toString()] ?: "?"
-                        val status = if (q.isError || q.selectedAnswer == null) AnswerStatus.BLANK else if (q.selectedAnswer == correctAns) AnswerStatus.CORRECT else AnswerStatus.WRONG
+                        val status = if (q.isError || q.selectedAnswer == null) AnswerStatus.BLANK else if (com.example.quizmark.util.ThptAnswerUtils.samePart3(q.selectedAnswer, correctAns)) AnswerStatus.CORRECT else AnswerStatus.WRONG
                         uiList.add(QuestionDetailUI((cau + 40).toString(), studentAns, correctAns, status))
                     }
                 }
@@ -331,7 +331,8 @@ class BatchGradingViewModel @Inject constructor(
     private fun drawAnswersOnImage(
         originalBitmap: Bitmap,
         scanResult: ScanResult,
-        uiList: List<QuestionDetailUI>
+        uiList: List<QuestionDetailUI>,
+        isThpt: Boolean
     ): Bitmap {
         val mutableBitmap = originalBitmap.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(mutableBitmap)
@@ -341,12 +342,36 @@ class BatchGradingViewModel @Inject constructor(
         val paintError = Paint().apply { color = android.graphics.Color.YELLOW; style = Paint.Style.STROKE; strokeWidth = 3.5f; isAntiAlias = true }
         val paintEmpty = Paint().apply { color = android.graphics.Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 1.2f; isAntiAlias = true }
 
+        val uiByLabel = uiList.associateBy { it.displayLabel }
+
         // Vẽ màu cho các ô đáp án
         for (qResult in scanResult.answers) {
-            val qNumber = qResult.questionNumber.toString()
+            val num = qResult.questionNumber
+            val expectedLabel = if (isThpt) {
+                when (num) {
+                    in 1..40 -> num.toString()
+                    in 41..72 -> {
+                        val offset = num - 41
+                        val cau = (offset / 4) + 1
+                        val y = when (offset % 4) { 0 -> "a"; 1 -> "b"; 2 -> "c"; else -> "d" }
+                        "${cau}${y}"
+                    }
+                    in 73..78 -> ((num - 72) + 40).toString()
+                    else -> num.toString()
+                }
+            } else {
+                num.toString()
+            }
 
-            val detailUi = uiList.find { it.displayLabel == qNumber || it.displayLabel.startsWith(qNumber) }
-            val status = detailUi?.status ?: AnswerStatus.BLANK
+            val detailUi = uiByLabel[expectedLabel]
+            if (detailUi == null) {
+                // Câu nằm ngoài số lượng câu cấu hình của đề -> chỉ vẽ viền trắng mảnh
+                for (bubble in qResult.bubbles) {
+                    canvas.drawCircle(bubble.x, bubble.y, bubble.radius, paintEmpty)
+                }
+                continue
+            }
+            val status = detailUi.status
 
             var statusPaint = paintEmpty
 

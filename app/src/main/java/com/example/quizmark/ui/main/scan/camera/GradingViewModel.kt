@@ -250,7 +250,7 @@ class GradingViewModel @Inject constructor(
 
                     if (q.isError) { wrong++; statusPaint = paintError }
                     else if (q.selectedAnswer == null) { blank++; statusPaint = paintEmpty }
-                    else if (q.selectedAnswer == realAns) { correct++; statusPaint = paintCorrect }
+                    else if (com.example.quizmark.util.ThptAnswerUtils.samePart2(q.selectedAnswer, realAns)) { correct++; statusPaint = paintCorrect }
                     else { wrong++; statusPaint = paintWrong }
                 }
 
@@ -260,7 +260,7 @@ class GradingViewModel @Inject constructor(
 
                     if (q.isError) { wrong++; statusPaint = paintError }
                     else if (q.selectedAnswer == null) { blank++; statusPaint = paintEmpty }
-                    else if (q.selectedAnswer == realAns) { correct++; score += p3Weight; statusPaint = paintCorrect }
+                    else if (com.example.quizmark.util.ThptAnswerUtils.samePart3(q.selectedAnswer, realAns)) { correct++; score += p3Weight; statusPaint = paintCorrect }
                     else { wrong++; statusPaint = paintWrong }
                 }
             }
@@ -281,7 +281,7 @@ class GradingViewModel @Inject constructor(
                 val cau = i + 1
                 val y = when (j) { 0 -> "a"; 1 -> "b"; 2 -> "c"; else -> "d" }
                 val realAns = codeModel.part2[cau.toString()]?.get(y)
-                if (studentAns != null && !p2Answers.find { it.questionNumber == qIndex }!!.isError && studentAns == realAns) {
+                if (studentAns != null && !p2Answers.find { it.questionNumber == qIndex }!!.isError && com.example.quizmark.util.ThptAnswerUtils.samePart2(studentAns, realAns)) {
                     correctPartsInCluster++
                 }
             }
@@ -332,13 +332,13 @@ class GradingViewModel @Inject constructor(
                         val y = when (offset % 4) { 0 -> "a"; 1 -> "b"; 2 -> "c"; else -> "d" }
                         val displayLabel = "${cau}${y}"
                         correctAns = codeModel.part2[cau.toString()]?.get(y) ?: "?"
-                        val status = if (q.isError || q.selectedAnswer == null) AnswerStatus.BLANK else if (q.selectedAnswer == correctAns) AnswerStatus.CORRECT else AnswerStatus.WRONG
+                        val status = if (q.isError || q.selectedAnswer == null) AnswerStatus.BLANK else if (com.example.quizmark.util.ThptAnswerUtils.samePart2(q.selectedAnswer, correctAns)) AnswerStatus.CORRECT else AnswerStatus.WRONG
                         uiList.add(QuestionDetailUI(displayLabel, studentAns, correctAns, status))
                     }
                     in validP3 -> {
                         val cau = num - 72
                         correctAns = codeModel.part3[cau.toString()] ?: "?"
-                        val status = if (q.isError || q.selectedAnswer == null) AnswerStatus.BLANK else if (q.selectedAnswer == correctAns) AnswerStatus.CORRECT else AnswerStatus.WRONG
+                        val status = if (q.isError || q.selectedAnswer == null) AnswerStatus.BLANK else if (com.example.quizmark.util.ThptAnswerUtils.samePart3(q.selectedAnswer, correctAns)) AnswerStatus.CORRECT else AnswerStatus.WRONG
                         uiList.add(
                             QuestionDetailUI(
                                 (cau + 40).toString(),

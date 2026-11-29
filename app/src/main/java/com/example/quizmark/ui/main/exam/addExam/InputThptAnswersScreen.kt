@@ -469,8 +469,9 @@ fun Part2QuestionBlock(qNum: Int, answers: Map<String, String>, onSelect: (Strin
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val trueTxt = stringResource(R.string.lbl_true_option)
                     val falseTxt = stringResource(R.string.lbl_false_option)
+                    val normalizedCurrent = com.example.quizmark.util.ThptAnswerUtils.normalizePart2(answers[sub])
 
-                    val isTrueSelected = answers[sub] == trueTxt
+                    val isTrueSelected = normalizedCurrent == "Đ"
                     Box(
                         modifier = Modifier
                             .width(48.dp)
@@ -480,7 +481,7 @@ fun Part2QuestionBlock(qNum: Int, answers: Map<String, String>, onSelect: (Strin
                                 shape = RoundedCornerShape(16.dp)
                             )
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSelect(sub, trueTxt) },
+                            .clickable { onSelect(sub, "Đ") },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -491,7 +492,7 @@ fun Part2QuestionBlock(qNum: Int, answers: Map<String, String>, onSelect: (Strin
                         )
                     }
 
-                    val isFalseSelected = answers[sub] == falseTxt
+                    val isFalseSelected = normalizedCurrent == "S"
                     Box(
                         modifier = Modifier
                             .width(48.dp)
@@ -501,7 +502,7 @@ fun Part2QuestionBlock(qNum: Int, answers: Map<String, String>, onSelect: (Strin
                                 shape = RoundedCornerShape(16.dp)
                             )
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSelect(sub, falseTxt) },
+                            .clickable { onSelect(sub, "S") },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
