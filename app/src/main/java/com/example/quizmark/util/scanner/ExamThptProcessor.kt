@@ -355,19 +355,32 @@ class ExamThptProcessor(
         }
         mask.release()
 
-        if (colResults[0] == " ") return QuestionResult(qIndex, null, false, allBubbles)
-
-        val finalAnswerBuilder = StringBuilder()
-        var hasError = false
-        for (char in colResults) {
-            if (char == " ") break
-            else if (char == "E") { hasError = true; break }
-            else finalAnswerBuilder.append(char)
+        // 1. Cả 4 cột đều trống hoàn toàn -> Học sinh bỏ trống câu này
+        if (colResults.all { it == " " }) {
+            return QuestionResult(qIndex, null, false, allBubbles)
         }
 
-        val finalAnswer = finalAnswerBuilder.toString()
-        if (hasError || finalAnswer.isEmpty()) return QuestionResult(qIndex, null, true, allBubbles)
+        // 2. Có cột tô đúp nhiều hơn 1 ô
+        if (colResults.any { it == "E" }) {
+            return QuestionResult(qIndex, null, true, allBubbles)
+        }
+
+        // 3. Quy chế THPT: phải tô liên tục từ cột đầu tiên bên trái, không bỏ trống cột đầu hay tô cách quãng
+        val firstBlank = colResults.indexOf(" ")
+        if (firstBlank != -1 && colResults.drop(firstBlank).any { it != " " }) {
+            return QuestionResult(qIndex, null, true, allBubbles)
+        }
+
+        val finalAnswer = colResults.takeWhile { it != " " }.joinToString("")
+        // 4. Phải tạo thành số hợp lệ (ví dụ: "-1.5", "2.3", "34", "0"; từ chối "-", "2.", "-.5", "1..2")
+        if (!PART3_VALID_NUMBER.matches(finalAnswer)) {
+            return QuestionResult(qIndex, null, true, allBubbles)
+        }
 
         return QuestionResult(qIndex, finalAnswer, false, allBubbles)
+    }
+
+    companion object {
+        private val PART3_VALID_NUMBER = Regex("^-?\\d+(\\.\\d+)?$")
     }
 }

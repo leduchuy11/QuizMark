@@ -6,6 +6,7 @@ import org.opencv.core.*
 import org.opencv.imgproc.Imgproc
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -17,7 +18,6 @@ class ScannerCore {
     private var stableCount = 0
     private var lastCorners: List<Point>? = null
     private val REQUIRED_STABLE_FRAMES = 3
-    // Cho phép dịch chuyển tối đa 4% chiều rộng khung hình giữa 2 frame liên tiếp (~43px ở khung rộng 1080px)
     private val STABILITY_WIDTH_RATIO = 0.04
 
     private data class MarkerCandidate(
@@ -35,7 +35,7 @@ class ScannerCore {
             Utils.bitmapToMat(bitmap, srcMat)
             Imgproc.cvtColor(srcMat, grayMat, Imgproc.COLOR_RGBA2GRAY)
 
-            val currentCorners = detectExamCorners(grayMat)
+            val currentCorners = detectExamCorners(grayMat, allowLandscapeRotation = false)
             if (currentCorners == null || currentCorners.size != 4) {
                 stableCount = 0
                 lastCorners = null
@@ -72,7 +72,7 @@ class ScannerCore {
     }
 
     /**
-     * Dùng cho ảnh tĩnh chọn từ Thư viện (kể cả ảnh độ phân giải cao 12MP/50MP).
+     * Dùng cho ảnh tĩnh chọn từ Thư viện (hỗ trợ cả ảnh 12MP+, góc nghiêng phối cảnh mạnh và ảnh xoay ngang 90/270 độ).
      */
     fun processStaticImage(bitmap: Bitmap): Bitmap? {
         val srcMat = Mat()
@@ -81,7 +81,7 @@ class ScannerCore {
             Utils.bitmapToMat(bitmap, srcMat)
             Imgproc.cvtColor(srcMat, grayMat, Imgproc.COLOR_RGBA2GRAY)
 
-            val corners = detectExamCorners(grayMat) ?: return null
+            val corners = detectExamCorners(grayMat, allowLandscapeRotation = true) ?: return null
             if (corners.size != 4) return null
 
             val warpedMat = warpImage(grayMat, corners)
@@ -108,15 +108,7 @@ class ScannerCore {
         return true
     }
 
-    /**
-     * Dò đúng 4 ô vuông ĐẶC MÀU ĐEN ở 4 góc tờ phiếu trắng:
-     * 1. Thu nhỏ bản nháp về <= 1280px để bất biến với độ phân giải (720p, 1080p, 12MP đều chạy như nhau),
-     *    sau đó nhân ngược toạ độ góc lên ảnh gốc sắc nét.
-     * 2. Dùng ngưỡng thích nghi + lọc độ đặc (solidity >= 0.65) + kiểm tra tương phản trong tối / ngoài sáng
-     *    bằng Integral Image để loại sạch vòng tròn rỗng, chữ in, khung bảng và phím bàn phím.
-     * 3. Kiểm tra chặt tỷ lệ cạnh và góc ~90 độ ở cả 4 đỉnh: thiếu 1 góc thì từ chối chứ không cắt méo.
-     */
-    private fun detectExamCorners(fullGray: Mat): List<Point>? {
+    private fun detectExamCorners(fullGray: Mat, allowLandscapeRotation: Boolean): List<Point>? {
         val origW = fullGray.cols()
         val origH = fullGray.rows()
         if (origW < 200 || origH < 200) return null
@@ -163,7 +155,6 @@ class ScannerCore {
             )
             Imgproc.findContours(thresh, contours, hierarchy, Imgproc.RETR_LIST, Imgproc.CHAIN_APPROX_SIMPLE)
 
-            // Integral image kích thước (workH + 1) x (workW + 1), kiểu CV_64F để tính trung bình vùng O(1)
             Imgproc.integral(gray, sumMat, CvType.CV_64F)
             val sumData = DoubleArray((workW + 1) * (workH + 1))
             sumMat.get(0, 0, sumData)
@@ -177,7 +168,7 @@ class ScannerCore {
             }
 
             val imgArea = workW.toDouble() * workH.toDouble()
-            val minArea = max(55.0, imgArea * 0.00007)
+            val minArea = max(50.0, imgArea * 0.00006)
             val maxArea = imgArea * 0.015
 
             val rawCandidates = ArrayList<MarkerCandidate>()
@@ -187,22 +178,21 @@ class ScannerCore {
                 if (area < minArea || area > maxArea) continue
 
                 val rect = Imgproc.boundingRect(contour)
-                if (rect.width < 7 || rect.height < 7) continue
+                if (rect.width < 6 || rect.height < 6) continue
 
                 val aspectRatio = rect.width.toDouble() / rect.height.toDouble()
-                if (aspectRatio < 0.65 || aspectRatio > 1.55) continue
+                if (aspectRatio < 0.62 || aspectRatio > 1.60) continue
 
                 val solidity = area / (rect.width.toDouble() * rect.height.toDouble())
-                if (solidity < 0.65) continue
+                if (solidity < 0.62) continue
 
                 val contour2f = MatOfPoint2f(*contour.toArray())
                 val approx = MatOfPoint2f()
-                val approxPts: Array<Point>
                 val isConvex: Boolean
                 try {
                     val peri = Imgproc.arcLength(contour2f, true)
-                    Imgproc.approxPolyDP(contour2f, approx, 0.04 * peri, true)
-                    approxPts = approx.toArray()
+                    Imgproc.approxPolyDP(contour2f, approx, 0.045 * peri, true)
+                    val approxPts = approx.toArray()
                     if (approxPts.size !in 4..6) continue
                     val approxInt = MatOfPoint(*approxPts)
                     isConvex = try {
@@ -216,7 +206,6 @@ class ScannerCore {
                 }
                 if (!isConvex) continue
 
-                // Kiểm tra bên trong tối đặc, viền giấy bao quanh sáng rõ
                 val ix1 = rect.x + rect.width / 4
                 val iy1 = rect.y + rect.height / 4
                 val ix2 = rect.x + rect.width - rect.width / 4
@@ -229,15 +218,13 @@ class ScannerCore {
                 val oy1 = max(0, rect.y - pad)
                 val ox2 = min(workW, rect.x + rect.width + pad)
                 val oy2 = min(workH, rect.y + rect.height + pad)
-                val outerArea = (ox2 - ox1) * (oy2 - oy1)
-                val innerArea = rect.width * rect.height
-                val ringCount = outerArea - innerArea
+                val ringCount = (ox2 - ox1) * (oy2 - oy1) - rect.width * rect.height
                 if (ringCount <= 0) continue
 
                 val outsideMean = (rectSum(ox1, oy1, ox2, oy2) -
                     rectSum(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height)) / ringCount.toDouble()
 
-                if (outsideMean < 100.0 || (outsideMean - insideMean) < 40.0) continue
+                if (outsideMean < 95.0 || (outsideMean - insideMean) < 38.0) continue
 
                 val m = Imgproc.moments(contour)
                 val cx = if (m.m00 > 0.0) m.m10 / m.m00 else rect.x + rect.width / 2.0
@@ -247,7 +234,6 @@ class ScannerCore {
 
             if (rawCandidates.size < 4) return null
 
-            // Khử trùng lặp các contour lồng nhau theo tâm
             rawCandidates.sortByDescending { it.area }
             val candidates = ArrayList<MarkerCandidate>()
             for (c in rawCandidates) {
@@ -258,59 +244,135 @@ class ScannerCore {
             }
             if (candidates.size < 4) return null
 
-            // Dùng diện tích ứng viên lớn thứ 4 làm chuẩn quy chiếu kích thước 4 ô góc ngoài
             val refArea = candidates[3].area
-            val sizedPool = candidates.filter { it.area in (refArea * 0.40)..(refArea * 2.50) }
+            val sizedPool = candidates.filter { it.area in (refArea * 0.38)..(refArea * 2.60) }
             val pool = if (sizedPool.size >= 4) sizedPool else candidates
 
-            val tl = pool.minByOrNull { it.cx + it.cy } ?: return null
-            val br = pool.maxByOrNull { it.cx + it.cy } ?: return null
-            val tr = pool.maxByOrNull { it.cx - it.cy } ?: return null
-            val bl = pool.minByOrNull { it.cx - it.cy } ?: return null
+            // Lấy bao lồi (Convex Hull) để bắt đúng 4 góc ngay cả khi tờ giấy xoay nghiêng 30..90 độ
+            val poolPts = MatOfPoint(*pool.map { Point(it.cx, it.cy) }.toTypedArray())
+            val hullIndices = MatOfInt()
+            val hullCandidates: MutableList<MarkerCandidate> = try {
+                Imgproc.convexHull(poolPts, hullIndices, false)
+                val idxs = hullIndices.toArray()
+                val hc = idxs.map { pool[it] }.toMutableList()
+                if (hc.size >= 4) hc else pool.toMutableList()
+            } finally {
+                poolPts.release()
+                hullIndices.release()
+            }
 
-            val picked = listOf(tl, tr, br, bl)
-            // Phải là 4 ô góc hoàn toàn phân biệt
-            for (i in 0 until 4) {
-                for (j in i + 1 until 4) {
-                    if (hypot(picked[i].cx - picked[j].cx, picked[i].cy - picked[j].cy) < 20.0) {
-                        return null
+            val searchList = if (hullCandidates.size > 16) {
+                hullCandidates.sortedByDescending { it.area }.take(16).toMutableList()
+            } else {
+                hullCandidates
+            }
+
+            val meanX = searchList.sumOf { it.cx } / searchList.size
+            val meanY = searchList.sumOf { it.cy } / searchList.size
+            searchList.sortBy { atan2(it.cy - meanY, it.cx - meanX) }
+
+            val minShortEdge = min(workW, workH) * 0.22
+            var bestQuad: List<MarkerCandidate>? = null
+            var bestEdges: DoubleArray? = null
+            var bestArea = -1.0
+
+            val n = searchList.size
+            for (a in 0 until n - 3) {
+                for (b in a + 1 until n - 2) {
+                    for (c in b + 1 until n - 1) {
+                        for (d in c + 1 until n) {
+                            val quad = listOf(searchList[a], searchList[b], searchList[c], searchList[d])
+                            val minA = quad.minOf { it.area }
+                            val maxA = quad.maxOf { it.area }
+                            if (maxA / max(minA, 1.0) > 3.2) continue
+
+                            val edges = DoubleArray(4) { i ->
+                                val nxt = quad[(i + 1) % 4]
+                                hypot(nxt.cx - quad[i].cx, nxt.cy - quad[i].cy)
+                            }
+                            if (edges.min() < minShortEdge) continue
+                            if (abs(edges[0] - edges[2]) > max(edges[0], edges[2]) * 0.24) continue
+                            if (abs(edges[1] - edges[3]) > max(edges[1], edges[3]) * 0.24) continue
+
+                            var anglesOk = true
+                            for (i in 0 until 4) {
+                                val prv = quad[(i + 3) % 4]
+                                val cur = quad[i]
+                                val nxt = quad[(i + 1) % 4]
+                                val v1x = prv.cx - cur.cx
+                                val v1y = prv.cy - cur.cy
+                                val v2x = nxt.cx - cur.cx
+                                val v2y = nxt.cy - cur.cy
+                                val denom = hypot(v1x, v1y) * hypot(v2x, v2y)
+                                if (denom < 1e-6) {
+                                    anglesOk = false
+                                    break
+                                }
+                                val deg = Math.toDegrees(acos(((v1x * v2x + v1y * v2y) / denom).coerceIn(-1.0, 1.0)))
+                                if (deg < 68.0 || deg > 112.0) {
+                                    anglesOk = false
+                                    break
+                                }
+                            }
+                            if (!anglesOk) continue
+
+                            val avg02 = 0.5 * (edges[0] + edges[2])
+                            val avg13 = 0.5 * (edges[1] + edges[3])
+                            val ratio = max(avg02, avg13) / min(avg02, avg13)
+                            if (ratio < 1.15 || ratio > 1.85) continue
+
+                            var shoelace = 0.0
+                            for (i in 0 until 4) {
+                                val nxt = quad[(i + 1) % 4]
+                                shoelace += quad[i].cx * nxt.cy - nxt.cx * quad[i].cy
+                            }
+                            val qArea = 0.5 * abs(shoelace)
+                            if (qArea > bestArea) {
+                                bestArea = qArea
+                                bestQuad = quad
+                                bestEdges = edges
+                            }
+                        }
                     }
                 }
             }
 
-            val minPickedArea = picked.minOf { it.area }
-            val maxPickedArea = picked.maxOf { it.area }
-            if (maxPickedArea / max(minPickedArea, 1.0) > 2.8) return null
+            val quad = bestQuad ?: return null
+            val edges = bestEdges ?: return null
+            val invScale = 1.0 / scale
+            var pts = quad.map { Point(it.cx * invScale, it.cy * invScale) }
 
-            val widthTop = hypot(tr.cx - tl.cx, tr.cy - tl.cy)
-            val widthBottom = hypot(br.cx - bl.cx, br.cy - bl.cy)
-            val heightLeft = hypot(bl.cx - tl.cx, bl.cy - tl.cy)
-            val heightRight = hypot(br.cx - tr.cx, br.cy - tr.cy)
-
-            if (widthTop < workW * 0.22 || heightLeft < workH * 0.22) return null
-            if (heightLeft < widthTop * 1.15 || heightLeft > widthTop * 1.85) return null
-            if (abs(widthTop - widthBottom) > max(widthTop, widthBottom) * 0.16) return null
-            if (abs(heightLeft - heightRight) > max(heightLeft, heightRight) * 0.16) return null
-
-            // Kiểm tra cả 4 góc của tứ giác đều gần góc vuông (72..108 độ) -> chặn đứng cắt méo khi mất 1 góc
-            for (i in 0 until 4) {
-                val prev = picked[(i + 3) % 4]
-                val curr = picked[i]
-                val next = picked[(i + 1) % 4]
-                val v1x = prev.cx - curr.cx
-                val v1y = prev.cy - curr.cy
-                val v2x = next.cx - curr.cx
-                val v2y = next.cy - curr.cy
-                val denom = hypot(v1x, v1y) * hypot(v2x, v2y)
-                if (denom < 1e-6) return null
-                val cosAngle = ((v1x * v2x + v1y * v2y) / denom).coerceIn(-1.0, 1.0)
-                val deg = Math.toDegrees(acos(cosAngle))
-                if (deg < 72.0 || deg > 108.0) return null
+            // Đảm bảo cạnh 0->1 là cạnh ngắn (rộng 800), cạnh 1->2 là cạnh dài (cao 1200)
+            val avg02 = 0.5 * (edges[0] + edges[2])
+            val avg13 = 0.5 * (edges[1] + edges[3])
+            if (avg02 > avg13) {
+                pts = listOf(pts[1], pts[2], pts[3], pts[0])
             }
 
-            val invScale = 1.0 / scale
-            val mapped = picked.map { Point(it.cx * invScale, it.cy * invScale) }
-            return sortCorners(mapped)
+            // Kiểm tra tờ giấy đang đứng dọc hay nằm ngang (> 45 độ)
+            val longDx = abs((pts[3].x + pts[2].x) * 0.5 - (pts[0].x + pts[1].x) * 0.5)
+            val longDy = abs((pts[3].y + pts[2].y) * 0.5 - (pts[0].y + pts[1].y) * 0.5)
+            val isLandscapeSheet = longDx > longDy
+
+            if (!isLandscapeSheet) {
+                // Tờ giấy đứng dọc: 2 điểm có y nhỏ hơn là đỉnh trên
+                val topY = (pts[0].y + pts[1].y) * 0.5
+                val botY = (pts[2].y + pts[3].y) * 0.5
+                if (topY > botY) {
+                    pts = listOf(pts[2], pts[3], pts[0], pts[1])
+                }
+                return pts
+            }
+
+            if (!allowLandscapeRotation) return null
+
+            // Tờ giấy bị chụp nằm ngang (90 hoặc 270 độ): chọn chiều có độ khớp lưới SBD cao hơn
+            val altPts = listOf(pts[2], pts[3], pts[0], pts[1])
+            return if (scoreSbdOrientation(fullGray, altPts) > scoreSbdOrientation(fullGray, pts)) {
+                altPts
+            } else {
+                pts
+            }
         } finally {
             for (c in contours) c.release()
             sumMat.release()
@@ -322,18 +384,65 @@ class ScannerCore {
     }
 
     /**
-     * Sắp xếp 4 điểm theo chiều kim đồng hồ: Top-Left, Top-Right, Bottom-Right, Bottom-Left.
+     * Chấm điểm khớp lưới vòng tròn SBD ở nửa trên phiếu để phân biệt 90 độ thuận hay ngược kim đồng hồ.
      */
-    private fun sortCorners(points: List<Point>): List<Point> {
-        val sortedByY = points.sortedBy { it.y }
-        val topPoints = sortedByY.take(2).sortedBy { it.x }
-        val bottomPoints = sortedByY.drop(2).sortedBy { it.x }
-        return listOf(topPoints[0], topPoints[1], bottomPoints[1], bottomPoints[0])
+    private fun scoreSbdOrientation(fullGray: Mat, candidateCorners: List<Point>): Double {
+        val warped = warpImage(fullGray, candidateCorners)
+        val binary = Mat()
+        return try {
+            Imgproc.adaptiveThreshold(
+                warped,
+                binary,
+                255.0,
+                Imgproc.ADAPTIVE_THRESH_GAUSSIAN_C,
+                Imgproc.THRESH_BINARY_INV,
+                51,
+                10.0
+            )
+            // Cả 5 mẫu đều có lưới SBD 10 hàng ở một trong 3 vị trí chuẩn ở nửa trên phiếu
+            val sbdSpecs = listOf(
+                Triple(Rect(186, 337, 201, 381), 6, 0.38), // 20 câu
+                Triple(Rect(90, 337, 198, 384), 6, 0.38),  // 40 câu
+                Triple(Rect(601, 79, 107, 254), 6, 0.38),  // 50 & 120 câu
+                Triple(Rect(549, 84, 138, 253), 8, 0.40)   // THPT
+            )
+            var bestScore = 0.0
+            for ((roi, cols, rScale) in sbdSpecs) {
+                val cellW = roi.width.toDouble() / cols
+                val cellH = roi.height.toDouble() / 10.0
+                val radius = max(3, (min(cellW, cellH) * rScale).roundToInt())
+                val tpl = Mat.zeros(Size(roi.width.toDouble(), roi.height.toDouble()), CvType.CV_32FC1)
+                val sub = Mat(binary, roi)
+                val subF = Mat()
+                val resp = Mat()
+                try {
+                    var ringSum = 0.0
+                    for (r in 0 until 10) {
+                        for (c in 0 until cols) {
+                            val cx = (c * cellW + cellW / 2.0).roundToInt().toDouble()
+                            val cy = (r * cellH + cellH / 2.0).roundToInt().toDouble()
+                            Imgproc.circle(tpl, Point(cx, cy), radius, Scalar(1.0), 2)
+                        }
+                    }
+                    ringSum = Core.sumElems(tpl).`val`[0].coerceAtLeast(1.0)
+                    sub.convertTo(subF, CvType.CV_32FC1, 1.0 / 255.0)
+                    Imgproc.matchTemplate(subF, tpl, resp, Imgproc.TM_CCORR)
+                    val score = Core.minMaxLoc(resp).maxVal / ringSum
+                    if (score > bestScore) bestScore = score
+                } finally {
+                    resp.release()
+                    subF.release()
+                    sub.release()
+                    tpl.release()
+                }
+            }
+            bestScore
+        } finally {
+            binary.release()
+            warped.release()
+        }
     }
 
-    /**
-     * Kéo phẳng ảnh thành kích thước chuẩn 800x1200 pixel.
-     */
     private fun warpImage(src: Mat, corners: List<Point>): Mat {
         val dstWidth = 800.0
         val dstHeight = 1200.0
