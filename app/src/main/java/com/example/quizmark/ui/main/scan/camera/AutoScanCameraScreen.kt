@@ -196,7 +196,7 @@ fun CameraPreviewContent(
                     }
 
                     val imageAnalyzer = ImageAnalysis.Builder()
-                        .setTargetResolution(Size(720, 1280))
+                        .setTargetResolution(Size(1080, 1920))
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
                         .also { analysis ->

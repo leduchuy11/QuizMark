@@ -11,7 +11,7 @@ class ScannerCore {
     // --- CÁC BIẾN THEO DÕI ĐỘ ỔN ĐỊNH CỦA KHUNG HÌNH ---
     private var stableCount = 0            // Đếm số khung hình liên tiếp mà các góc được xác định là ổn định
     private var lastCorners: List<Point>? = null  // Lưu 4 góc của lần kiểm tra trước
-    private val STABILITY_TOLERANCE = 100.0 // Cho phép các góc dao động tối đa 100 pixel (do rung tay)
+    private val STABILITY_TOLERANCE = 25.0  // Cho phép các góc dao động tối đa 25 pixel (giữ chắc tay, tránh ảnh nhòe)
     private val REQUIRED_STABLE_FRAMES = 3 // Yêu cầu giữ im trong 3 khung hình (~ 0.3 giây)
 
     fun processFrame(bitmap: Bitmap): Bitmap? {

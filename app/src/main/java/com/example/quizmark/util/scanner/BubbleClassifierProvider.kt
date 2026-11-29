@@ -27,7 +27,7 @@ object BubbleClassifierProvider {
     val isModelReady: Boolean get() = BuildConfig.DEBUG && model?.isAvailable == true
 
     fun isEnabled(): Boolean = BuildConfig.DEBUG &&
-        appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.getBoolean(KEY_ENABLED, true) == true
+        appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.getBoolean(KEY_ENABLED, false) == true
 
     fun setEnabled(enabled: Boolean) {
         if (BuildConfig.DEBUG) {
