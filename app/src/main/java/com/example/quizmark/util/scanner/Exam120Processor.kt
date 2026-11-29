@@ -51,26 +51,32 @@ class Exam120Processor(
                 10.0  // Hệ số trừ nhiễu bóng râm
             )
             // 1. Quét Số Báo Danh (6 cột) và Mã Đề (3 cột)
-            sbdMat = Mat(binaryMat, roiSBD)
-            val sbdResult = readGridNumber(sbdMat, colorMat, roiSBD, 10, 6, grayMat, "sbd", dump)
+            val alignedSbd = GridAligner.align(binaryMat, roiSBD, 10, 6, 0.38)
+            sbdMat = Mat(binaryMat, alignedSbd)
+            val sbdResult = readGridNumber(sbdMat, colorMat, alignedSbd, 10, 6, grayMat, "sbd", dump)
 
-            codeMat = Mat(binaryMat, roiCode)
-            val codeResult = readGridNumber(codeMat, colorMat, roiCode, 10, 3, grayMat, "code", dump)
+            val alignedCode = GridAligner.align(binaryMat, roiCode, 10, 3, 0.38)
+            codeMat = Mat(binaryMat, alignedCode)
+            val codeResult = readGridNumber(codeMat, colorMat, alignedCode, 10, 3, grayMat, "code", dump)
 
             // 2. Quét 120 câu đáp án (4 cột, mỗi cột 30 câu)
             val answers = mutableListOf<QuestionResult>()
 
-            col1Mat = Mat(binaryMat, roiCol1)
-            answers.addAll(readAnswers(col1Mat, colorMat, roiCol1, 1, 30, grayMat, dump))
+            val alignedCol1 = GridAligner.align(binaryMat, roiCol1, 30, 4, 0.36)
+            col1Mat = Mat(binaryMat, alignedCol1)
+            answers.addAll(readAnswers(col1Mat, colorMat, alignedCol1, 1, 30, grayMat, dump))
 
-            col2Mat = Mat(binaryMat, roiCol2)
-            answers.addAll(readAnswers(col2Mat, colorMat, roiCol2, 31, 60, grayMat, dump))
+            val alignedCol2 = GridAligner.align(binaryMat, roiCol2, 30, 4, 0.36)
+            col2Mat = Mat(binaryMat, alignedCol2)
+            answers.addAll(readAnswers(col2Mat, colorMat, alignedCol2, 31, 60, grayMat, dump))
 
-            col3Mat = Mat(binaryMat, roiCol3)
-            answers.addAll(readAnswers(col3Mat, colorMat, roiCol3, 61, 90, grayMat, dump))
+            val alignedCol3 = GridAligner.align(binaryMat, roiCol3, 30, 4, 0.36)
+            col3Mat = Mat(binaryMat, alignedCol3)
+            answers.addAll(readAnswers(col3Mat, colorMat, alignedCol3, 61, 90, grayMat, dump))
 
-            col4Mat = Mat(binaryMat, roiCol4)
-            answers.addAll(readAnswers(col4Mat, colorMat, roiCol4, 91, 120, grayMat, dump))
+            val alignedCol4 = GridAligner.align(binaryMat, roiCol4, 30, 4, 0.36)
+            col4Mat = Mat(binaryMat, alignedCol4)
+            answers.addAll(readAnswers(col4Mat, colorMat, alignedCol4, 91, 120, grayMat, dump))
 
             val debugBitmap = Bitmap.createBitmap(colorMat.cols(), colorMat.rows(), Bitmap.Config.ARGB_8888)
             Utils.matToBitmap(colorMat, debugBitmap)

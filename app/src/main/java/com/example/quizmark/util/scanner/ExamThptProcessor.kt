@@ -63,27 +63,70 @@ class ExamThptProcessor(
                 51,   // Kích thước vùng quét (Block Size)
                 10.0  // Hệ số trừ nhiễu bóng râm
             )
-            val sbdResult = readGridNumber(Mat(binaryMat, roiSBD), colorMat, roiSBD, 10, 8, grayMat, "sbd", dump)
-            val codeResult = readGridNumber(Mat(binaryMat, roiCode), colorMat, roiCode, 10, 4, grayMat, "code", dump)
+            val alignedSbd = GridAligner.align(binaryMat, roiSBD, 10, 8, 0.4)
+            val sbdMat = Mat(binaryMat, alignedSbd)
+            val sbdResult = try {
+                readGridNumber(sbdMat, colorMat, alignedSbd, 10, 8, grayMat, "sbd", dump)
+            } finally {
+                sbdMat.release()
+            }
+
+            val alignedCode = GridAligner.align(binaryMat, roiCode, 10, 4, 0.4)
+            val codeMat = Mat(binaryMat, alignedCode)
+            val codeResult = try {
+                readGridNumber(codeMat, colorMat, alignedCode, 10, 4, grayMat, "code", dump)
+            } finally {
+                codeMat.release()
+            }
 
             val answers = mutableListOf<QuestionResult>()
 
-            answers.addAll(readPart1Answers(Mat(binaryMat, roiP1_Col1), colorMat, roiP1_Col1, 1, 10, grayMat, dump))
-            answers.addAll(readPart1Answers(Mat(binaryMat, roiP1_Col2), colorMat, roiP1_Col2, 11, 20, grayMat, dump))
-            answers.addAll(readPart1Answers(Mat(binaryMat, roiP1_Col3), colorMat, roiP1_Col3, 21, 30, grayMat, dump))
-            answers.addAll(readPart1Answers(Mat(binaryMat, roiP1_Col4), colorMat, roiP1_Col4, 31, 40, grayMat, dump))
+            val p1Specs = listOf(
+                Triple(roiP1_Col1, 1, 10),
+                Triple(roiP1_Col2, 11, 20),
+                Triple(roiP1_Col3, 21, 30),
+                Triple(roiP1_Col4, 31, 40)
+            )
+            for ((roi, startQ, endQ) in p1Specs) {
+                val aligned = GridAligner.align(binaryMat, roi, 10, 4, 0.4)
+                val sub = Mat(binaryMat, aligned)
+                try {
+                    answers.addAll(readPart1Answers(sub, colorMat, aligned, startQ, endQ, grayMat, dump))
+                } finally {
+                    sub.release()
+                }
+            }
 
             val p2Rois = listOf(roiP2_Q1, roiP2_Q2, roiP2_Q3, roiP2_Q4, roiP2_Q5, roiP2_Q6, roiP2_Q7, roiP2_Q8)
             var currentP2Index = 41
             for (roi in p2Rois) {
-                answers.addAll(readPart2Box(Mat(binaryMat, roi), colorMat, roi, currentP2Index, grayMat, dump))
+                val aligned = GridAligner.align(binaryMat, roi, 4, 2, 0.36)
+                val sub = Mat(binaryMat, aligned)
+                try {
+                    answers.addAll(readPart2Box(sub, colorMat, aligned, currentP2Index, grayMat, dump))
+                } finally {
+                    sub.release()
+                }
                 currentP2Index += 4
             }
 
+            val p3Valid: (Int, Int) -> Boolean = { r, c ->
+                when (r) {
+                    0 -> c == 0
+                    1 -> c == 1 || c == 2
+                    else -> true
+                }
+            }
             val p3Rois = listOf(roiP3_Q1, roiP3_Q2, roiP3_Q3, roiP3_Q4, roiP3_Q5, roiP3_Q6)
             var currentP3Index = 73
             for (roi in p3Rois) {
-                answers.add(readPart3Box(Mat(binaryMat, roi), colorMat, roi, currentP3Index, grayMat, dump))
+                val aligned = GridAligner.align(binaryMat, roi, 12, 4, 0.36, validCell = p3Valid)
+                val sub = Mat(binaryMat, aligned)
+                try {
+                    answers.add(readPart3Box(sub, colorMat, aligned, currentP3Index, grayMat, dump))
+                } finally {
+                    sub.release()
+                }
                 currentP3Index++
             }
 
