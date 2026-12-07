@@ -450,10 +450,7 @@
     <string name="debug_dataset_clear_desc">This deletes %1$d cell images on this phone. Make sure you have exported them to Drive first.</string>
     <string name="debug_dataset_clear_confirm">Delete</string>
     <string name="debug_dataset_cleared">Data deleted</string>
-    <string name="debug_dataset_help">How to use: turn on the switch → scan template 1–5 sheets as usual → \"Export data\" → choose Google Drive and save to the quizmark-ml/data folder.</string>
-    <string name="debug_model_use">Use offline AI for scanning</string>
-    <string name="debug_model_help">Practice model trained on generated images. Turn off to compare with the original scanner.</string>
-    <string name="debug_model_unavailable">Model unavailable. Scanning uses the original rule. Restart the app to try again.</string>
+    <string name="debug_dataset_help">How to use: turn on the switch → scan template 1–6 sheets (including AI bubble sheets) → \"Export data\" → choose Google Drive and save to the quizmark-ml/data folder.</string>
     <string name="scan_template_unsupported">This sheet template is not supported. Please choose template 1–6.</string>
     <string name="ai_grading_loading">AI is reading and grading...</string>
     <string name="ai_grading_loading_sub">Please wait a moment (about 3–8 seconds)</string>

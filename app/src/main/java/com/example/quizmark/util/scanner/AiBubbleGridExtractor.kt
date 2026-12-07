@@ -2,6 +2,7 @@ package com.example.quizmark.util.scanner
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.quizmark.data.model.AI_TEMPLATE_ID
 import com.example.quizmark.data.model.AiAnswerBlock
 import com.example.quizmark.data.model.AiExtractedQuestion
 import com.example.quizmark.data.model.DetectedAiBubble
@@ -66,6 +67,7 @@ object AiBubbleGridExtractor {
                 10.0
             )
 
+            val dump = BubbleDatasetDumper.beginSheet(templateId = AI_TEMPLATE_ID)
             val extracted = LinkedHashMap<Int, AiExtractedQuestion>()
             for (block in blocks) {
                 extractBlock(
@@ -74,6 +76,7 @@ object AiBubbleGridExtractor {
                     block = block,
                     questionCount = questionCount,
                     classifier = classifier,
+                    dump = dump,
                     output = extracted
                 )
             }
@@ -94,6 +97,7 @@ object AiBubbleGridExtractor {
         block: AiAnswerBlock,
         questionCount: Int,
         classifier: OnnxBubbleClassifier,
+        dump: BubbleDatasetDumper.Session?,
         output: MutableMap<Int, AiExtractedQuestion>
     ) {
         val box = block.box2d ?: return
@@ -162,6 +166,7 @@ object AiBubbleGridExtractor {
 
                 val cellRect = Rect(cropX, cropY, actualW, actualH)
                 val thresholdFilled = computeMaskedThresholdFilled(binaryMat, cellRect, finalRadius)
+                dump?.save(grayMat, cellRect, "ans", "q$qNum", CHOICES[c], thresholdFilled)
                 val state = classifier.classifyCell(grayMat, cellRect, thresholdFilled)
 
                 rowBubbles.add(

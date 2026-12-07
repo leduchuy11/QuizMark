@@ -22,4 +22,12 @@ class ExamProcessorFactoryTest {
             assertNull(ExamProcessorFactory.create(id, ThresholdBubbleClassifier))
         }
     }
+
+    @Test fun defaultFactoryForTemplatesOneToFiveUsesThresholdRuleWithoutOnnx() {
+        for (id in 1..5) {
+            val processor = ExamProcessorFactory.create(id)!!
+            val classifierField = processor.javaClass.getDeclaredField("classifier").apply { isAccessible = true }
+            assertEquals(ThresholdBubbleClassifier, classifierField.get(processor))
+        }
+    }
 }
