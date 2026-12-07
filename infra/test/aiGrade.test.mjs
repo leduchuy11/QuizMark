@@ -219,3 +219,135 @@ test("normalizeGeminiResult giữ đúng sheetStyle bubble_grid và lọc answer
   assert.equal(freeform.sheetStyle, "freeform_text");
   assert.deepEqual(freeform.answerBlocks, []);
 });
+
+test("createAiGradeHandler trượt sang Groq Vision (qwen/qwen3.8-27b) khi cả 2 model Gemini đều 503", async () => {
+  resetCachedApiKeyForTest();
+  const calledTargets = [];
+
+  const mockSsm = {
+    send: async (cmd) => {
+      const name = cmd?.input?.Name;
+      if (name === "/quizmark/gemini-api-key") {
+        return { Parameter: { Value: "gemini-key" } };
+      }
+      if (name === "/quizmark/groq-api-key") {
+        return { Parameter: { Value: "gsk_test_groq_key" } };
+      }
+      throw new Error(`Unexpected SSM parameter: ${name}`);
+    }
+  };
+
+  const mockFetch = async (url, init) => {
+    if (url.includes("generativelanguage.googleapis.com")) {
+      const match = url.match(/models\/([^:]+):generateContent/);
+      calledTargets.push(`gemini:${decodeURIComponent(match[1])}`);
+      return new Response("Service Unavailable", { status: 503 });
+    }
+
+    if (url === "https://api.groq.com/openai/v1/chat/completions") {
+      assert.equal(init.headers.authorization, "Bearer gsk_test_groq_key");
+      const reqBody = JSON.parse(init.body);
+      calledTargets.push(`groq:${reqBody.model}`);
+      assert.equal(reqBody.reasoning_effort, "none");
+
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  sbd: "1001",
+                  studentName: "Nguyễn Văn An",
+                  examCode: "101",
+                  sheetStyle: "bubble_grid", // phải bị ép về freeform_text khi đến từ Groq
+                  answerBlocks: [{ startQuestion: 1, endQuestion: 3, box2d: [100, 100, 500, 500] }],
+                  answers: [
+                    { questionNumber: 1, selectedAnswer: "A", correctAnswer: "A", isCorrect: true, isError: false },
+                    { questionNumber: 2, selectedAnswer: "C", correctAnswer: "C", isCorrect: true, isError: false },
+                    { questionNumber: 3, selectedAnswer: null, correctAnswer: "D", isCorrect: false, isError: false }
+                  ]
+                })
+              }
+            }
+          ]
+        }),
+        { status: 200 }
+      );
+    }
+
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const handler = createAiGradeHandler({
+    ssmClient: mockSsm,
+    fetchImpl: mockFetch,
+    env: {
+      GEMINI_API_KEY_SSM_PATH: "/quizmark/gemini-api-key",
+      GEMINI_MODEL: "gemini-4-hydrogen",
+      GEMINI_FALLBACK_MODELS: "gemini-3.6-flash",
+      GROQ_API_KEY_SSM_PATH: "/quizmark/groq-api-key",
+      GROQ_FALLBACK_MODELS: "qwen/qwen3.8-27b"
+    }
+  });
+
+  const response = await handler({
+    body: JSON.stringify({
+      exam: sampleExam,
+      imageBase64: Buffer.from("fake-jpeg-bytes").toString("base64"),
+      mimeType: "image/jpeg"
+    })
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(calledTargets, [
+    "gemini:gemini-4-hydrogen",
+    "gemini:gemini-3.6-flash",
+    "groq:qwen/qwen3.8-27b"
+  ]);
+
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.modelUsed, "groq/qwen/qwen3.8-27b");
+  assert.equal(payload.sheetStyle, "freeform_text");
+  assert.deepEqual(payload.answerBlocks, []);
+  assert.equal(payload.examCode, "101");
+});
+
+test("createAiGradeHandler không crash khi chưa tạo GROQ_API_KEY trên SSM mà trả lỗi 503 của Gemini", async () => {
+  resetCachedApiKeyForTest();
+
+  const mockSsm = {
+    send: async (cmd) => {
+      if (cmd?.input?.Name === "/quizmark/gemini-api-key") {
+        return { Parameter: { Value: "gemini-key" } };
+      }
+      const err = new Error("ParameterNotFound");
+      err.name = "ParameterNotFound";
+      throw err;
+    }
+  };
+
+  const mockFetch = async () => new Response("Overloaded", { status: 503 });
+
+  const handler = createAiGradeHandler({
+    ssmClient: mockSsm,
+    fetchImpl: mockFetch,
+    env: {
+      GEMINI_API_KEY_SSM_PATH: "/quizmark/gemini-api-key",
+      GEMINI_MODEL: "gemini-4-hydrogen",
+      GEMINI_FALLBACK_MODELS: "gemini-3.6-flash",
+      GROQ_API_KEY_SSM_PATH: "/quizmark/groq-api-key"
+    }
+  });
+
+  const response = await handler({
+    body: JSON.stringify({
+      exam: sampleExam,
+      imageBase64: Buffer.from("fake-jpeg-bytes").toString("base64"),
+      mimeType: "image/jpeg"
+    })
+  });
+
+  assert.equal(response.statusCode, 503);
+  const payload = JSON.parse(response.body);
+  assert.match(payload.message, /503/);
+});

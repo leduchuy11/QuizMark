@@ -13,6 +13,12 @@ Parameters:
     Default: /quizmark/gemini-api-key
     AllowedPattern: "^/.+"
     Description: SSM Parameter Store path holding the Gemini API key (SecureString)
+
+  GroqApiKeySsmPath:
+    Type: String
+    Default: /quizmark/groq-api-key
+    AllowedPattern: "^/.+"
+    Description: SSM Parameter Store path holding the Groq API key (SecureString, optional failover)
   
 Globals:
   Function:
@@ -130,15 +136,19 @@ Resources:
         Variables:
           GEMINI_API_KEY_SSM_PATH: !Ref GeminiApiKeySsmPath
           GEMINI_MODEL: gemini-4-hydrogen
-          GEMINI_FALLBACK_MODELS: gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest
+          GEMINI_FALLBACK_MODELS: gemini-3.6-flash
+          GROQ_API_KEY_SSM_PATH: !Ref GroqApiKeySsmPath
+          GROQ_FALLBACK_MODELS: qwen/qwen3.8-27b
       Policies:
         - Version: "2012-10-17"
           Statement:
-            - Sid: ReadGeminiApiKeyFromSsm
+            - Sid: ReadAiProviderApiKeysFromSsm
               Effect: Allow
               Action:
                 - ssm:GetParameter
-              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GeminiApiKeySsmPath}"
+              Resource:
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GeminiApiKeySsmPath}"
+                - !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GroqApiKeySsmPath}"
             - Sid: DecryptSsmSecureStringViaSsm
               Effect: Allow
               Action:

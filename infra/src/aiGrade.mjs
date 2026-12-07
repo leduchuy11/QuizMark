@@ -1,16 +1,51 @@
 const DEFAULT_PRIMARY_MODEL = "gemini-4-hydrogen";
-const DEFAULT_FALLBACK_MODELS = [
-  "gemini-3.8-flash",
-  "gemini-3.6-flash",
-  "gemini-3.5-flash-lite",
-  "gemini-flash-lite-latest"
-];
+const DEFAULT_FALLBACK_MODELS = ["gemini-3.6-flash"];
+const DEFAULT_GROQ_MODELS = ["qwen/qwen3.8-27b"];
 const TOTAL_DEADLINE_MS = 27500; // Dưới ngưỡng 30s của API Gateway HTTP API
-const PER_MODEL_CAP_MS = [8500, 6500, 6500, 5000, 4500];
+const GEMINI_PER_MODEL_CAP_MS = [8500, 7500];
+const GROQ_PER_MODEL_CAP_MS = [10000];
 const MIN_ATTEMPT_BUDGET_MS = 2500;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const VALID_CHOICES = new Set(["A", "B", "C", "D"]);
+
+const GROQ_RESPONSE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["sbd", "studentName", "examCode", "answers"],
+  properties: {
+    sbd: { type: ["string", "null"] },
+    studentName: { type: ["string", "null"] },
+    examCode: { type: ["string", "null"] },
+    answers: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["questionNumber", "selectedAnswer", "correctAnswer", "isCorrect", "isError"],
+        properties: {
+          questionNumber: { type: "integer" },
+          selectedAnswer: { type: ["string", "null"] },
+          correctAnswer: { type: ["string", "null"] },
+          isCorrect: { type: "boolean" },
+          isError: { type: "boolean" }
+        }
+      }
+    }
+  }
+};
+
+const GROQ_SYSTEM_PROMPT = [
+  "Bạn là hệ thống chấm bài thi trắc nghiệm chính xác cao của ứng dụng QuizMark.",
+  "Nhiệm vụ: Đọc ảnh chụp bài làm 1 mặt giấy của thí sinh (khoanh tròn A/B/C/D, tô ô tròn, hoặc viết tay 1A, 2B...) và trả về DUY NHẤT một JSON object hợp lệ khớp cấu trúc { sbd, studentName, examCode, answers }.",
+  "Quy tắc bắt buộc:",
+  "1. Đọc chính xác Mã đề (examCode), Số báo danh/Mã HS (sbd) và Họ tên (studentName). Tuyệt đối KHÔNG bịa Mã đề nếu không thấy trên giấy (trả null). Giữ nguyên số 0 ở đầu (VD: '012').",
+  "2. Với từng câu từ 1 đến questionCount:",
+  "   - Chọn rõ 1 đáp án A, B, C, D (kể cả gạch bỏ đáp án cũ và chọn lại đáp án mới): selectedAnswer = 'A'|'B'|'C'|'D', isError = false.",
+  "   - Bỏ trống không làm: selectedAnswer = null, isError = false.",
+  "   - Khoanh/tô từ 2 đáp án trở lên mà không gạch bỏ, hoặc tẩy xóa nhòe không đọc được: selectedAnswer = null, isError = true.",
+  "3. Tra đúng mã đề examCode trong JSON đáp án để điền correctAnswer và isCorrect."
+].join("\n");
 
 const GRADE_RESPONSE_SCHEMA = {
   type: "OBJECT",
@@ -102,6 +137,8 @@ const SYSTEM_PROMPT = [
 ].join("\n");
 
 let cachedApiKey = null;
+let cachedGroqApiKey = null;
+let groqKeyLookedUp = false;
 let defaultSsmClient = null;
 
 function jsonResponse(statusCode, payload) {
@@ -184,12 +221,12 @@ export function validateRequestPayload(body) {
   };
 }
 
-export function normalizeGeminiResult(raw, questionCount) {
+export function normalizeGeminiResult(raw, questionCount, { forceFreeform = false } = {}) {
   const sbd = cleanNullableString(raw?.sbd);
   const studentName = cleanNullableString(raw?.studentName);
   const examCode = cleanNullableString(raw?.examCode);
   const rawStyle = cleanNullableString(raw?.sheetStyle)?.toLowerCase();
-  const sheetStyle = rawStyle === "bubble_grid" ? "bubble_grid" : "freeform_text";
+  const sheetStyle = !forceFreeform && rawStyle === "bubble_grid" ? "bubble_grid" : "freeform_text";
 
   const rawBlocks = sheetStyle === "bubble_grid" && Array.isArray(raw?.answerBlocks) ? raw.answerBlocks : [];
   const answerBlocks = rawBlocks
@@ -249,15 +286,7 @@ export function normalizeGeminiResult(raw, questionCount) {
   return { sbd, studentName, examCode, sheetStyle, answerBlocks, answers };
 }
 
-async function resolveGeminiApiKey({ ssmClient, env }) {
-  if (env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim()) {
-    return env.GEMINI_API_KEY.trim();
-  }
-  if (cachedApiKey) {
-    return cachedApiKey;
-  }
-
-  const parameterPath = env.GEMINI_API_KEY_SSM_PATH || "/quizmark/gemini-api-key";
+async function fetchSsmParameter({ ssmClient, parameterPath }) {
   let client = ssmClient || defaultSsmClient;
   let getParamCmd;
   if (!client) {
@@ -279,7 +308,19 @@ async function resolveGeminiApiKey({ ssmClient, env }) {
     }
   }
   const resp = await client.send(getParamCmd);
-  const key = resp?.Parameter?.Value?.trim();
+  return resp?.Parameter?.Value?.trim() || null;
+}
+
+async function resolveGeminiApiKey({ ssmClient, env }) {
+  if (env.GEMINI_API_KEY && env.GEMINI_API_KEY.trim()) {
+    return env.GEMINI_API_KEY.trim();
+  }
+  if (cachedApiKey) {
+    return cachedApiKey;
+  }
+
+  const parameterPath = env.GEMINI_API_KEY_SSM_PATH || "/quizmark/gemini-api-key";
+  const key = await fetchSsmParameter({ ssmClient, parameterPath });
   if (!key) {
     throw new Error(`Không đọc được GEMINI_API_KEY tại SSM path: ${parameterPath}`);
   }
@@ -287,15 +328,56 @@ async function resolveGeminiApiKey({ ssmClient, env }) {
   return key;
 }
 
-async function invokeGeminiModel({ model, apiKey, exam, cleanBase64, mimeType, fetchImpl, timeoutMs }) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const userPrompt = [
+async function resolveGroqApiKey({ ssmClient, env }) {
+  if (env.GROQ_API_KEY && env.GROQ_API_KEY.trim()) {
+    return env.GROQ_API_KEY.trim();
+  }
+  if (groqKeyLookedUp) {
+    return cachedGroqApiKey;
+  }
+
+  const parameterPath = env.GROQ_API_KEY_SSM_PATH || "/quizmark/groq-api-key";
+  groqKeyLookedUp = true;
+  try {
+    const key = await fetchSsmParameter({ ssmClient, parameterPath });
+    cachedGroqApiKey = key;
+    return key;
+  } catch (err) {
+    console.warn(`Không đọc được GROQ_API_KEY tại ${parameterPath} (bỏ qua phao Groq):`, err?.message || err);
+    cachedGroqApiKey = null;
+    return null;
+  }
+}
+
+function buildUserPrompt(exam) {
+  return [
     "Hãy quét ảnh bài làm của thí sinh và chấm theo JSON đáp án đúng dưới đây.",
     `Tổng số câu cần chấm: ${exam.questionCount} (từ câu 1 đến câu ${exam.questionCount}).`,
     `Danh sách mã đề hợp lệ: ${exam.codes.map((c) => c.code).join(", ")}.`,
     "JSON đề thi và đáp án đúng:",
     JSON.stringify(exam)
   ].join("\n");
+}
+
+function parseJsonFromModelText(rawContent, providerName) {
+  const cleaned = String(rawContent || "")
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "")
+    .trim();
+  if (!cleaned) {
+    throw new Error(`${providerName} không trả về nội dung kết quả.`);
+  }
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    throw new Error(`Nội dung JSON bài chấm từ ${providerName} bị lỗi cú pháp.`);
+  }
+}
+
+async function invokeGeminiModel({ model, apiKey, exam, cleanBase64, mimeType, fetchImpl, timeoutMs }) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const userPrompt = buildUserPrompt(exam);
 
   const response = await fetchImpl(url, {
     method: "POST",
@@ -350,15 +432,82 @@ async function invokeGeminiModel({ model, apiKey, exam, cleanBase64, mimeType, f
     .join("")
     .trim();
 
-  if (!modelJsonText) {
-    throw new Error("Gemini không trả về nội dung kết quả (có thể ảnh quá mờ hoặc bị chặn safety).");
+  return parseJsonFromModelText(modelJsonText, "Gemini");
+}
+
+async function invokeGroqModel({ model, apiKey, exam, cleanBase64, mimeType, fetchImpl, timeoutMs }) {
+  const url = "https://api.groq.com/openai/v1/chat/completions";
+  const userPrompt = buildUserPrompt(exam);
+  const dataUrl = `data:${mimeType};base64,${cleanBase64}`;
+
+  const sendWithFormat = async (responseFormat, { disableReasoning = true } = {}) => {
+    const requestPayload = {
+      model,
+      temperature: 0,
+      max_completion_tokens: 4096,
+      messages: [
+        { role: "system", content: GROQ_SYSTEM_PROMPT },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: userPrompt },
+            { type: "image_url", image_url: { url: dataUrl } }
+          ]
+        }
+      ],
+      response_format: responseFormat
+    };
+    if (disableReasoning) {
+      requestPayload.reasoning_effort = "none";
+    }
+
+    const response = await fetchImpl(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify(requestPayload),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+
+    const rawText = await response.text();
+    return { ok: response.ok, status: response.status, rawText };
+  };
+
+  let res = await sendWithFormat(
+    {
+      type: "json_schema",
+      json_schema: {
+        name: "quizmark_grade",
+        strict: true,
+        schema: GROQ_RESPONSE_SCHEMA
+      }
+    },
+    { disableReasoning: true }
+  );
+
+  // Nếu model Groq từ chối strict json_schema hoặc reasoning_effort (HTTP 400) -> thử lại bằng json_object chuẩn
+  if (!res.ok && res.status === 400) {
+    res = await sendWithFormat({ type: "json_object" }, { disableReasoning: false });
   }
 
-  try {
-    return JSON.parse(modelJsonText);
-  } catch {
-    throw new Error("Nội dung JSON bài chấm từ Gemini bị lỗi cú pháp.");
+  if (!res.ok) {
+    const err = new Error(`Groq API HTTP ${res.status}`);
+    err.status = res.status;
+    err.details = res.rawText.slice(0, 500);
+    throw err;
   }
+
+  let parsedEnvelope;
+  try {
+    parsedEnvelope = JSON.parse(res.rawText);
+  } catch {
+    throw new Error("Phản hồi từ Groq API không phải JSON hợp lệ.");
+  }
+
+  const content = parsedEnvelope?.choices?.[0]?.message?.content;
+  return parseJsonFromModelText(content, "Groq");
 }
 
 function shouldFallback(error) {
@@ -390,6 +539,25 @@ function buildModelChain(env) {
   return uniqueChain;
 }
 
+function buildGroqChain(env) {
+  const raw = env.GROQ_FALLBACK_MODELS;
+  const models =
+    typeof raw === "string"
+      ? raw
+          .split(",")
+          .map((m) => m.trim())
+          .filter(Boolean)
+      : DEFAULT_GROQ_MODELS;
+
+  const unique = [];
+  for (const model of models) {
+    if (model && !unique.includes(model)) {
+      unique.push(model);
+    }
+  }
+  return unique;
+}
+
 export function createAiGradeHandler({ ssmClient = null, fetchImpl = fetch, env = process.env } = {}) {
   return async (event) => {
     try {
@@ -412,32 +580,32 @@ export function createAiGradeHandler({ ssmClient = null, fetchImpl = fetch, env 
       }
 
       const { exam, cleanBase64, mimeType } = validation.value;
-      const apiKey = await resolveGeminiApiKey({ ssmClient, env });
+      const geminiApiKey = await resolveGeminiApiKey({ ssmClient, env });
 
-      const modelChain = buildModelChain(env);
+      const geminiChain = buildModelChain(env);
+      const groqChain = buildGroqChain(env);
       const deadline = Date.now() + TOTAL_DEADLINE_MS;
 
-      let rawGeminiJson = null;
-      let modelUsed = modelChain[0];
+      let rawResultJson = null;
+      let modelUsed = geminiChain[0];
+      let usedGroq = false;
       let lastError = null;
 
-      for (let i = 0; i < modelChain.length; i += 1) {
-        const currentModel = modelChain[i];
+      // Chặng 1: Thử chuỗi Gemini Free Tier (ngân sách gọn để luôn dư thời gian cho phao Groq)
+      for (let i = 0; i < geminiChain.length; i += 1) {
+        const currentModel = geminiChain[i];
         const remainingMs = deadline - Date.now();
         if (i > 0 && remainingMs < MIN_ATTEMPT_BUDGET_MS) {
           break;
         }
 
-        const isLastCandidate = i === modelChain.length - 1;
-        const capMs = PER_MODEL_CAP_MS[i] ?? 7000;
-        const attemptTimeoutMs = isLastCandidate
-          ? Math.max(MIN_ATTEMPT_BUDGET_MS, remainingMs)
-          : Math.max(MIN_ATTEMPT_BUDGET_MS, Math.min(capMs, remainingMs));
+        const capMs = GEMINI_PER_MODEL_CAP_MS[i] ?? 6000;
+        const attemptTimeoutMs = Math.max(MIN_ATTEMPT_BUDGET_MS, Math.min(capMs, remainingMs));
 
         try {
-          rawGeminiJson = await invokeGeminiModel({
+          rawResultJson = await invokeGeminiModel({
             model: currentModel,
-            apiKey,
+            apiKey: geminiApiKey,
             exam,
             cleanBase64,
             mimeType,
@@ -449,28 +617,67 @@ export function createAiGradeHandler({ ssmClient = null, fetchImpl = fetch, env 
           break;
         } catch (attemptErr) {
           lastError = attemptErr;
-          const nextModel = modelChain[i + 1];
-          const canRetryNext =
-            Boolean(nextModel) &&
-            shouldFallback(attemptErr) &&
-            deadline - Date.now() >= MIN_ATTEMPT_BUDGET_MS;
-
-          if (canRetryNext) {
-            const reason = attemptErr?.status ? `HTTP ${attemptErr.status}` : attemptErr?.name || "timeout";
-            console.warn(
-              `Model ${currentModel} gặp lỗi (${reason}), chuyển sang fallback ${nextModel}`
-            );
-            continue;
+          if (!shouldFallback(attemptErr)) {
+            throw attemptErr;
           }
-          throw attemptErr;
+          const nextTarget = geminiChain[i + 1] || (groqChain.length > 0 ? `groq/${groqChain[0]}` : null);
+          const reason = attemptErr?.status ? `HTTP ${attemptErr.status}` : attemptErr?.name || "timeout";
+          if (nextTarget) {
+            console.warn(`Model ${currentModel} gặp lỗi (${reason}), chuyển sang fallback ${nextTarget}`);
+          }
         }
       }
 
-      if (!rawGeminiJson) {
-        throw lastError || new Error("Không nhận được kết quả từ chuỗi model Gemini.");
+      // Chặng 2: Phao dự phòng Groq Vision miễn phí khi Gemini gặp 503/429/Timeout
+      if (!rawResultJson && groqChain.length > 0 && deadline - Date.now() >= MIN_ATTEMPT_BUDGET_MS) {
+        const groqApiKey = await resolveGroqApiKey({ ssmClient, env });
+        if (groqApiKey) {
+          for (let i = 0; i < groqChain.length; i += 1) {
+            const currentGroq = groqChain[i];
+            const remainingMs = deadline - Date.now();
+            if (remainingMs < MIN_ATTEMPT_BUDGET_MS) {
+              break;
+            }
+
+            const isLastGroq = i === groqChain.length - 1;
+            const capMs = GROQ_PER_MODEL_CAP_MS[i] ?? 7500;
+            const attemptTimeoutMs = isLastGroq
+              ? Math.max(MIN_ATTEMPT_BUDGET_MS, remainingMs)
+              : Math.max(MIN_ATTEMPT_BUDGET_MS, Math.min(capMs, remainingMs));
+
+            try {
+              rawResultJson = await invokeGroqModel({
+                model: currentGroq,
+                apiKey: groqApiKey,
+                exam,
+                cleanBase64,
+                mimeType,
+                fetchImpl,
+                timeoutMs: attemptTimeoutMs
+              });
+              modelUsed = `groq/${currentGroq}`;
+              usedGroq = true;
+              lastError = null;
+              break;
+            } catch (groqErr) {
+              lastError = groqErr;
+              const nextGroq = groqChain[i + 1];
+              const reason = groqErr?.status ? `HTTP ${groqErr.status}` : groqErr?.name || "timeout";
+              if (nextGroq && shouldFallback(groqErr) && deadline - Date.now() >= MIN_ATTEMPT_BUDGET_MS) {
+                console.warn(`Model groq/${currentGroq} gặp lỗi (${reason}), chuyển sang fallback groq/${nextGroq}`);
+                continue;
+              }
+              break;
+            }
+          }
+        }
       }
 
-      const normalized = normalizeGeminiResult(rawGeminiJson, exam.questionCount);
+      if (!rawResultJson) {
+        throw lastError || new Error("Không nhận được kết quả từ cả Gemini lẫn Groq Vision.");
+      }
+
+      const normalized = normalizeGeminiResult(rawResultJson, exam.questionCount, { forceFreeform: usedGroq });
       return jsonResponse(200, {
         modelUsed,
         ...normalized
@@ -479,16 +686,16 @@ export function createAiGradeHandler({ ssmClient = null, fetchImpl = fetch, env 
       console.error("AiGradingFunction error:", error?.message, error?.details || "");
       if (error?.status === 429) {
         return jsonResponse(429, {
-          message: "Đã chạm giới hạn lượt gọi miễn phí của Gemini API (429). Vui lòng đợi khoảng 1 phút rồi thử lại."
+          message: "Đã chạm giới hạn lượt gọi miễn phí tạm thời (429). Vui lòng đợi khoảng 1 phút rồi thử lại."
         });
       }
       if (error?.status === 503) {
         return jsonResponse(503, {
-          message: "Máy chủ miễn phí của Google Gemini đang quá tải tạm thời (503). Vui lòng bấm chấm lại sau vài giây!"
+          message: "Máy chủ AI miễn phí đang quá tải tạm thời (503). Vui lòng bấm chấm lại sau vài giây!"
         });
       }
       return jsonResponse(502, {
-        message: error?.message || "Lỗi máy chủ khi gọi Gemini chấm bài."
+        message: error?.message || "Lỗi máy chủ khi gọi AI chấm bài."
       });
     }
   };
@@ -496,6 +703,8 @@ export function createAiGradeHandler({ ssmClient = null, fetchImpl = fetch, env 
 
 export function resetCachedApiKeyForTest() {
   cachedApiKey = null;
+  cachedGroqApiKey = null;
+  groqKeyLookedUp = false;
 }
 
 export const handler = createAiGradeHandler();
