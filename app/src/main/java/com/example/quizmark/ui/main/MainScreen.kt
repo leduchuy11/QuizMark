@@ -824,8 +824,21 @@ fun MainScreen(onNavigateToLogin: () -> Unit,
                                 bottomNavController.navigate("exam_detail")
                             },
                             onNextScanClick = {
+                                val nextTemplateId = sharedGradingViewModel.getCurrentTemplateId()
+                                val nextExamId = sharedGradingViewModel.getCurrentExamId()
+                                val nextRosterId = sharedGradingViewModel.getCurrentRosterId() ?: "none"
                                 sharedGradingViewModel.resetState()
-                                bottomNavController.popBackStack()
+                                if (!nextExamId.isNullOrBlank() && nextTemplateId == com.example.quizmark.data.model.AI_TEMPLATE_ID) {
+                                    bottomNavController.navigate("manual_capture_camera/$nextExamId/$nextRosterId") {
+                                        popUpTo("scan_result") { inclusive = true }
+                                    }
+                                } else if (!nextExamId.isNullOrBlank()) {
+                                    bottomNavController.navigate("auto_scan_camera/$nextExamId/$nextRosterId/$nextTemplateId") {
+                                        popUpTo("scan_result") { inclusive = true }
+                                    }
+                                } else {
+                                    bottomNavController.popBackStack()
+                                }
                             },
                             onBackClick = {
                                 sharedGradingViewModel.resetState()
@@ -860,7 +873,15 @@ fun MainScreen(onNavigateToLogin: () -> Unit,
                     ManualCaptureCameraScreen(
                         examId = examId,
                         rosterId = rosterId,
-                        onNavigateBack = { bottomNavController.popBackStack() }
+                        viewModel = sharedGradingViewModel,
+                        onNavigateBack = { bottomNavController.popBackStack() },
+                        onNavigateToResult = {
+                            bottomNavController.navigate("scan_result") {
+                                popUpTo("manual_capture_camera/{examId}/{rosterId}") {
+                                    inclusive = true
+                                }
+                            }
+                        }
                     )
                 }
 

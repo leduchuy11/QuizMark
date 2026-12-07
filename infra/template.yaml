@@ -7,6 +7,12 @@ Parameters:
     Type: String
     Default: quizmark-fa1de
     Description: Firebase project ID used to verify JWT ID tokens
+
+  GeminiApiKeySsmPath:
+    Type: String
+    Default: /quizmark/gemini-api-key
+    AllowedPattern: "^/.+"
+    Description: SSM Parameter Store path holding the Gemini API key (SecureString)
   
 Globals:
   Function:
@@ -113,6 +119,48 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${ImagesApiFunction}"
       RetentionInDays: 14
 
+  AiGradingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: aiGrade.handler
+      MemorySize: 256
+      Timeout: 30
+      Environment:
+        Variables:
+          GEMINI_API_KEY_SSM_PATH: !Ref GeminiApiKeySsmPath
+          GEMINI_MODEL: gemini-4-hydrogen
+          GEMINI_FALLBACK_MODEL: gemini-3.8-flash
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Sid: ReadGeminiApiKeyFromSsm
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GeminiApiKeySsmPath}"
+            - Sid: DecryptSsmSecureStringViaSsm
+              Effect: Allow
+              Action:
+                - kms:Decrypt
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+      Events:
+        AiGrade:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ImagesHttpApi
+            Path: /ai/grade
+            Method: POST
+
+  AiGradingLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AiGradingFunction}"
+      RetentionInDays: 14
+
 Outputs:
   BucketName:
     Description: "Name of the S3 bucket"
@@ -123,3 +171,6 @@ Outputs:
   FunctionName:
     Description: "Name of the Lambda function"
     Value: !Ref ImagesApiFunction
+  AiGradingFunctionName:
+    Description: "Name of the AI grading Lambda function"
+    Value: !Ref AiGradingFunction

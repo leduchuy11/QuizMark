@@ -16,7 +16,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.quizmark.data.model.AI_GALLERY_MAX_ITEMS
+import com.example.quizmark.data.model.AI_TEMPLATE_ID
 import com.example.quizmark.data.model.FinalGradingResult
+import com.example.quizmark.data.model.isSupportedGradingTemplate
 import com.example.quizmark.ui.main.scan.camera.ScanResultScreen
 import com.example.quizmark.ui.theme.ColorText
 import com.example.quizmark.ui.theme.DarkBlue
@@ -43,7 +46,7 @@ fun GalleryScreen(
     onNavigateToScan: () -> Unit,
     onNavigateToScoreList: ((String) -> Unit)? = null
 ) {
-    if (!ExamProcessorFactory.supports(templateId)) {
+    if (!isSupportedGradingTemplate(templateId)) {
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -61,9 +64,10 @@ fun GalleryScreen(
     var showExamDetail by remember { mutableStateOf(false) }
 
     // 1. Trình chọn nhiều ảnh
-    // maxItems = 50 để giới hạn giáo viên không chọn quá 50 ảnh 1 lúc tránh tràn RAM
+    // Mẫu chuẩn (1..5): tối đa 50 ảnh; Mẫu AI (6): tối đa 10 ảnh để tránh timeout & rate-limit
+    val maxPickerItems = if (templateId == AI_TEMPLATE_ID) AI_GALLERY_MAX_ITEMS else 50
     val multiplePhotoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 50)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxPickerItems)
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
             // Người dùng đã chọn xong danh sách ảnh -> Ném vào ViewModel xử lý

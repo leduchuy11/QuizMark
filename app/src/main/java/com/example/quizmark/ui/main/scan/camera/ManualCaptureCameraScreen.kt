@@ -3,6 +3,8 @@ package com.example.quizmark.ui.main.scan.camera
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -10,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -19,6 +22,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashlightOff
@@ -47,21 +51,37 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.quizmark.R
 import com.example.quizmark.ui.theme.BackgroundScreen
 import com.example.quizmark.ui.theme.DarkBlue
+import com.example.quizmark.util.BitmapExifUtils
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun ManualCaptureCameraScreen(
     examId: String,
     rosterId: String?,
-    onNavigateBack: () -> Unit
+    viewModel: GradingViewModel = hiltViewModel(),
+    onNavigateBack: () -> Unit,
+    onNavigateToResult: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var hasCameraPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
+    }
+
+    val gradingState by viewModel.gradingState.collectAsState()
+
+    LaunchedEffect(gradingState) {
+        if (gradingState is GradingState.Success) {
+            onNavigateToResult()
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -76,7 +96,12 @@ fun ManualCaptureCameraScreen(
     }
 
     if (hasCameraPermission) {
-        ManualCameraPreviewContent(onNavigateBack = onNavigateBack)
+        ManualCameraPreviewContent(
+            examId = examId,
+            rosterId = rosterId,
+            viewModel = viewModel,
+            onNavigateBack = onNavigateBack
+        )
     } else {
         // UI báo lỗi quyền
         Box(
@@ -113,16 +138,63 @@ fun ManualCaptureCameraScreen(
     }
 }
 
-
 @Composable
-fun ManualCameraPreviewContent(onNavigateBack: () -> Unit) {
+fun ManualCameraPreviewContent(
+    examId: String,
+    rosterId: String?,
+    viewModel: GradingViewModel,
+    onNavigateBack: () -> Unit
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
 
     var cameraControl by remember { mutableStateOf<CameraControl?>(null) }
     var isFlashOn by remember { mutableStateOf(false) }
+    var isCapturingPhoto by remember { mutableStateOf(false) }
+    var captureErrorMessage by remember { mutableStateOf<String?>(null) }
 
-    val imageCapture = remember { ImageCapture.Builder().build() }
+    val gradingState by viewModel.gradingState.collectAsState()
+    val isBusy = isCapturingPhoto || gradingState is GradingState.Loading
+
+    val imageCapture = remember {
+        ImageCapture.Builder()
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .build()
+    }
+
+    val activeErrorMessage = captureErrorMessage ?: (gradingState as? GradingState.Error)?.message
+    if (activeErrorMessage != null) {
+        AlertDialog(
+            onDismissRequest = {
+                captureErrorMessage = null
+                viewModel.resetState()
+            },
+            title = { Text(stringResource(R.string.scan_cannot_grade)) },
+            text = { Text(activeErrorMessage) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        captureErrorMessage = null
+                        viewModel.resetState()
+                    }
+                ) {
+                    Text(stringResource(R.string.scan_retry))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        captureErrorMessage = null
+                        viewModel.resetState()
+                        onNavigateBack()
+                    }
+                ) {
+                    Text(stringResource(R.string.btn_back_text))
+                }
+            }
+        )
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
 
@@ -209,7 +281,6 @@ fun ManualCameraPreviewContent(onNavigateBack: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 12.dp)
                 .align(Alignment.TopCenter)
         ) {
-
             Text(
                 text = stringResource(id = R.string.camera_manual_instruction),
                 modifier = Modifier.align(Alignment.Center),
@@ -225,7 +296,10 @@ fun ManualCameraPreviewContent(onNavigateBack: () -> Unit) {
                     .align(Alignment.CenterStart)
                     .clip(CircleShape)
                     .background(Color.White, CircleShape)
-                    .clickable { onNavigateBack() },
+                    .clickable(enabled = !isBusy) {
+                        viewModel.resetState()
+                        onNavigateBack()
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -248,17 +322,54 @@ fun ManualCameraPreviewContent(onNavigateBack: () -> Unit) {
                 modifier = Modifier
                     .size(72.dp)
                     .align(Alignment.Center)
-                    .border(4.dp, Color(0xFF1D1D1E), CircleShape)
+                    .border(4.dp, if (isBusy) Color.Gray else Color(0xFF1D1D1E), CircleShape)
                     .padding(8.dp)
-                    .background(Color(0xFF1D1D1E), CircleShape)
-                    .clickable {
-                        // TODO: Xử lý sự kiện chụp ảnh tại đây
+                    .background(if (isBusy) Color.Gray else Color(0xFF1D1D1E), CircleShape)
+                    .clickable(enabled = !isBusy) {
+                        isCapturingPhoto = true
+                        captureErrorMessage = null
+                        val tempFile = File(context.cacheDir, "ai_capture_${System.currentTimeMillis()}.jpg")
+                        val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
+
+                        imageCapture.takePicture(
+                            outputOptions,
+                            ContextCompat.getMainExecutor(context),
+                            object : ImageCapture.OnImageSavedCallback {
+                                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                                    runCatching {
+                                        ToneGenerator(AudioManager.STREAM_MUSIC, 100)
+                                            .startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+                                    }
+                                    coroutineScope.launch {
+                                        val bitmap = withContext(Dispatchers.IO) {
+                                            try {
+                                                BitmapExifUtils.decodeOrientedBitmapFromFile(tempFile)
+                                            } finally {
+                                                tempFile.delete()
+                                            }
+                                        }
+                                        isCapturingPhoto = false
+                                        if (bitmap != null) {
+                                            viewModel.gradeAiExam(bitmap, examId, rosterId)
+                                        } else {
+                                            captureErrorMessage = context.getString(R.string.ai_capture_decode_error)
+                                        }
+                                    }
+                                }
+
+                                override fun onError(exception: ImageCaptureException) {
+                                    tempFile.delete()
+                                    isCapturingPhoto = false
+                                    captureErrorMessage = exception.message ?: context.getString(R.string.ai_capture_decode_error)
+                                }
+                            }
+                        )
                     },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Outlined.PhotoCamera,
-                    contentDescription = "Capture",
+                    contentDescription = stringResource(id = R.string.btn_capture_desc),
                     tint = Color.White,
                     modifier = Modifier.size(30.dp)
                 )
@@ -270,7 +381,7 @@ fun ManualCameraPreviewContent(onNavigateBack: () -> Unit) {
                     .size(48.dp)
                     .align(Alignment.CenterEnd)
                     .background(Color(0xFFF1F5F9), CircleShape)
-                    .clickable { isFlashOn = !isFlashOn },
+                    .clickable(enabled = !isBusy) { isFlashOn = !isFlashOn },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -278,6 +389,45 @@ fun ManualCameraPreviewContent(onNavigateBack: () -> Unit) {
                     contentDescription = "Flash",
                     tint = if (isFlashOn) Color(0xFFFFE200) else Color.Gray
                 )
+            }
+        }
+
+        // 5. LỚP PHỦ CHỜ KHI ĐANG CHỤP / ĐANG GỬI GEMINI AI CHẤM
+        if (isBusy) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xAA000000))
+                    .clickable(enabled = false) {},
+                contentAlignment = Alignment.Center
+            ) {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    modifier = Modifier.padding(horizontal = 32.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator(color = DarkBlue, strokeWidth = 4.dp)
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = stringResource(id = R.string.ai_grading_loading),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DarkBlue,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(id = R.string.ai_grading_loading_sub),
+                            fontSize = 13.sp,
+                            color = Color.Gray,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
             }
         }
     }

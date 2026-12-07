@@ -2,13 +2,17 @@ package com.example.quizmark.ui.main.scan.camera
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.quizmark.data.model.AI_TEMPLATE_ID
 import com.example.quizmark.data.model.FinalGradingResult
 import com.example.quizmark.data.model.ScanResult
 import com.example.quizmark.data.model.ThptExamCodeModel
 import com.example.quizmark.data.model.ThptExamConfig
+import com.example.quizmark.data.remote.AiGradingApiClient
 import com.example.quizmark.data.repository.ExamListRepository
 import com.example.quizmark.data.repository.ExamRepository
 import com.example.quizmark.data.repository.HistoryRepository
+import com.example.quizmark.util.AiGradingEvaluator
+import com.example.quizmark.util.AiResultSheetRenderer
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +47,7 @@ class GradingViewModel @Inject constructor(
     private val examRepository: ExamRepository,
     private val examListRepository: ExamListRepository,
     private val historyRepository: HistoryRepository,
+    private val aiGradingApiClient: AiGradingApiClient,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -50,12 +55,18 @@ class GradingViewModel @Inject constructor(
     val gradingState = _gradingState.asStateFlow()
 
     private var currentRosterId: String? = null
+    private var currentExamId: String? = null
+    private var currentTemplateId: Int = 1
     private var isResultSaved = false
 
     fun getCurrentRosterId(): String? = currentRosterId
+    fun getCurrentExamId(): String? = currentExamId
+    fun getCurrentTemplateId(): Int = currentTemplateId
 
     fun gradeExam(scanResult: ScanResult, examId: String, rosterId: String?, templateId: Int) {
         currentRosterId = rosterId
+        currentExamId = examId
+        currentTemplateId = templateId
         isResultSaved = false
 
         viewModelScope.launch {
@@ -179,6 +190,66 @@ class GradingViewModel @Inject constructor(
 
 
                 // 5. KÍCH HOẠT GIAO DIỆN HIỂN THỊ
+                _gradingState.value = GradingState.Success(resultData)
+            } catch (e: Exception) {
+                _gradingState.value = GradingState.Error(gradingErrorMessage(context, e))
+            }
+        }
+    }
+
+    fun gradeAiExam(capturedBitmap: Bitmap, examId: String, rosterId: String?) {
+        currentRosterId = rosterId
+        currentExamId = examId
+        currentTemplateId = AI_TEMPLATE_ID
+        isResultSaved = false
+
+        viewModelScope.launch {
+            _gradingState.value = GradingState.Loading
+            try {
+                val basicExam = examRepository.getBasicExamById(examId)
+                    ?: throw IllegalStateException("Không tìm thấy dữ liệu Đề thi. Vui lòng kết nối mạng để đồng bộ!")
+
+                val roster = if (rosterId != null) {
+                    runCatching { examListRepository.getRosterById(rosterId) }.getOrNull()
+                } else {
+                    null
+                }
+                val classrooms = runCatching {
+                    examListRepository.getAllClassroomsFlow().firstOrNull().orEmpty()
+                }.getOrDefault(emptyList())
+
+                val aiResponse = aiGradingApiClient.gradeExamSheet(basicExam, capturedBitmap)
+                val evaluated = AiGradingEvaluator.evaluate(
+                    exam = basicExam,
+                    response = aiResponse,
+                    roster = roster,
+                    classrooms = classrooms
+                )
+
+                val renderedSheet = withContext(Dispatchers.Default) {
+                    AiResultSheetRenderer.render(capturedBitmap, evaluated)
+                }
+                val originalImagePath = withContext(Dispatchers.IO) {
+                    OriginalScanStore.save(context, capturedBitmap)
+                }
+
+                val resultData = FinalGradingResult(
+                    studentName = evaluated.studentName,
+                    sbd = evaluated.sbd,
+                    examCode = evaluated.examCode,
+                    score = evaluated.score,
+                    correctCount = evaluated.correctCount,
+                    wrongCount = evaluated.wrongCount,
+                    blankCount = evaluated.blankCount,
+                    totalQuestions = evaluated.totalQuestions,
+                    processedImage = renderedSheet,
+                    detailedQuestions = evaluated.detailedQuestions,
+                    templateId = AI_TEMPLATE_ID,
+                    originalImagePath = originalImagePath,
+                    classId = evaluated.classId,
+                    className = evaluated.className
+                )
+
                 _gradingState.value = GradingState.Success(resultData)
             } catch (e: Exception) {
                 _gradingState.value = GradingState.Error(gradingErrorMessage(context, e))

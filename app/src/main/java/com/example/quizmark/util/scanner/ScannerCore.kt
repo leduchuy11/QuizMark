@@ -180,38 +180,55 @@ class ScannerCore {
                 val rect = Imgproc.boundingRect(contour)
                 if (rect.width < 6 || rect.height < 6) continue
 
-                val aspectRatio = rect.width.toDouble() / rect.height.toDouble()
-                if (aspectRatio < 0.62 || aspectRatio > 1.60) continue
-
-                val solidity = area / (rect.width.toDouble() * rect.height.toDouble())
-                if (solidity < 0.62) continue
-
-                val contour2f = MatOfPoint2f(*contour.toArray())
-                val approx = MatOfPoint2f()
-                val isConvex: Boolean
+                val contourPts = contour.toArray()
+                val contour2f = MatOfPoint2f(*contourPts)
+                val hullIdx = MatOfInt()
+                val rotW: Double
+                val rotH: Double
+                val hullSolid: Double
                 try {
-                    val peri = Imgproc.arcLength(contour2f, true)
-                    Imgproc.approxPolyDP(contour2f, approx, 0.045 * peri, true)
-                    val approxPts = approx.toArray()
-                    if (approxPts.size !in 4..6) continue
-                    val approxInt = MatOfPoint(*approxPts)
-                    isConvex = try {
-                        Imgproc.isContourConvex(approxInt)
+                    // Dùng minAreaRect (bất biến góc xoay) để không rớt ô vuông khi tờ giấy nghiêng >25°
+                    val rotRect = Imgproc.minAreaRect(contour2f)
+                    rotW = rotRect.size.width
+                    rotH = rotRect.size.height
+                    if (rotW < 6.0 || rotH < 6.0) continue
+
+                    val rotAspect = max(rotW, rotH) / min(rotW, rotH)
+                    if (rotAspect > 1.75) continue
+
+                    val rotExtent = area / (rotW * rotH)
+                    if (rotExtent < 0.62) continue
+
+                    Imgproc.convexHull(contour, hullIdx)
+                    val idxs = hullIdx.toArray()
+                    val hullPts = Array(idxs.size) { contourPts[idxs[it]] }
+                    val hullMat = MatOfPoint(*hullPts)
+                    hullSolid = try {
+                        val hullArea = Imgproc.contourArea(hullMat)
+                        if (hullArea > 0.0) area / hullArea else 0.0
                     } finally {
-                        approxInt.release()
+                        hullMat.release()
                     }
                 } finally {
                     contour2f.release()
-                    approx.release()
+                    hullIdx.release()
                 }
-                if (!isConvex) continue
+                val nearEdge = rect.x <= 8 || rect.y <= 8 ||
+                    (rect.x + rect.width) >= workW - 8 || (rect.y + rect.height) >= workH - 8
+                if (hullSolid < (if (nearEdge) 0.72 else 0.85)) continue
 
-                val ix1 = rect.x + rect.width / 4
-                val iy1 = rect.y + rect.height / 4
-                val ix2 = rect.x + rect.width - rect.width / 4
-                val iy2 = rect.y + rect.height - rect.height / 4
+                val m = Imgproc.moments(contour)
+                val cx = if (m.m00 > 0.0) m.m10 / m.m00 else rect.x + rect.width / 2.0
+                val cy = if (m.m00 > 0.0) m.m01 / m.m00 else rect.y + rect.height / 2.0
+
+                val ir = max(2, (min(rotW, rotH) * 0.25).roundToInt())
+                val ix1 = max(0, cx.roundToInt() - ir)
+                val iy1 = max(0, cy.roundToInt() - ir)
+                val ix2 = min(workW, cx.roundToInt() + ir)
+                val iy2 = min(workH, cy.roundToInt() + ir)
                 if (ix2 <= ix1 || iy2 <= iy1) continue
                 val insideMean = rectSum(ix1, iy1, ix2, iy2) / ((ix2 - ix1) * (iy2 - iy1)).toDouble()
+                if (insideMean > 110.0) continue
 
                 val pad = max(3, (min(rect.width, rect.height) * 0.45).roundToInt())
                 val ox1 = max(0, rect.x - pad)
@@ -224,11 +241,9 @@ class ScannerCore {
                 val outsideMean = (rectSum(ox1, oy1, ox2, oy2) -
                     rectSum(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height)) / ringCount.toDouble()
 
-                if (outsideMean < 95.0 || (outsideMean - insideMean) < 38.0) continue
+                // Hạ ngưỡng nền ngoài xuống 65 (giữ tương phản >= 38) để không rớt ảnh bóng râm tối
+                if (outsideMean < 65.0 || (outsideMean - insideMean) < 38.0) continue
 
-                val m = Imgproc.moments(contour)
-                val cx = if (m.m00 > 0.0) m.m10 / m.m00 else rect.x + rect.width / 2.0
-                val cy = if (m.m00 > 0.0) m.m01 / m.m00 else rect.y + rect.height / 2.0
                 rawCandidates.add(MarkerCandidate(cx, cy, area, rect.width, rect.height))
             }
 
@@ -245,7 +260,7 @@ class ScannerCore {
             if (candidates.size < 4) return null
 
             val refArea = candidates[3].area
-            val sizedPool = candidates.filter { it.area in (refArea * 0.38)..(refArea * 2.60) }
+            val sizedPool = candidates.filter { it.area in (refArea * 0.35)..(refArea * 2.80) }
             val pool = if (sizedPool.size >= 4) sizedPool else candidates
 
             // Lấy bao lồi (Convex Hull) để bắt đúng 4 góc ngay cả khi tờ giấy xoay nghiêng 30..90 độ
@@ -284,15 +299,15 @@ class ScannerCore {
                             val quad = listOf(searchList[a], searchList[b], searchList[c], searchList[d])
                             val minA = quad.minOf { it.area }
                             val maxA = quad.maxOf { it.area }
-                            if (maxA / max(minA, 1.0) > 3.2) continue
+                            if (maxA / max(minA, 1.0) > 3.5) continue
 
                             val edges = DoubleArray(4) { i ->
                                 val nxt = quad[(i + 1) % 4]
                                 hypot(nxt.cx - quad[i].cx, nxt.cy - quad[i].cy)
                             }
                             if (edges.min() < minShortEdge) continue
-                            if (abs(edges[0] - edges[2]) > max(edges[0], edges[2]) * 0.24) continue
-                            if (abs(edges[1] - edges[3]) > max(edges[1], edges[3]) * 0.24) continue
+                            if (abs(edges[0] - edges[2]) > max(edges[0], edges[2]) * 0.26) continue
+                            if (abs(edges[1] - edges[3]) > max(edges[1], edges[3]) * 0.26) continue
 
                             var anglesOk = true
                             for (i in 0 until 4) {

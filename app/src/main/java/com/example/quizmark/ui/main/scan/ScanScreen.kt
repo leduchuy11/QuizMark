@@ -289,7 +289,7 @@ fun ScanScreen(
                             toastMessage = context.getString(R.string.error_exam_not_selected)
                             toastType = ToastType.ERROR
                         } else {
-                            if (ExamProcessorFactory.supports(selectedExam!!.templateId)) {
+                            if (com.example.quizmark.data.model.isSupportedGradingTemplate(selectedExam!!.templateId)) {
                                 onNavigateToCamera(selectedExam!!.id, selectedRoster?.id, selectedExam!!.templateId)
                             } else {
                                 toastMessage = unsupportedTemplateMessage
@@ -322,7 +322,7 @@ fun ScanScreen(
                             toastMessage = context.getString(R.string.error_exam_not_selected)
                             toastType = ToastType.ERROR
                         } else {
-                            if (ExamProcessorFactory.supports(selectedExam!!.templateId)) {
+                            if (com.example.quizmark.data.model.isSupportedGradingTemplate(selectedExam!!.templateId)) {
                                 onNavigateToGallery(selectedExam!!.id, selectedRoster?.id, selectedExam!!.templateId)
                             } else {
                                 toastMessage = unsupportedTemplateMessage

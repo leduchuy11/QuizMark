@@ -1,4 +1,4 @@
-﻿<resources>
+<resources>
     <string name="app_name">QuizMark</string>
     <string name="subtitle_omr">Hệ thống chấm điểm OMR tự động</string>
     <string name="login_title">Đăng nhập tài khoản</string>
@@ -453,7 +453,10 @@
     <string name="debug_model_use">Dùng AI ngoại tuyến để quét</string>
     <string name="debug_model_help">Model thử nghiệm được huấn luyện bằng ảnh tạo trên máy tính. Tắt để so sánh với cách quét cũ.</string>
     <string name="debug_model_unavailable">Model không khả dụng. Đang dùng cách quét cũ. Khởi động lại ứng dụng để thử lại.</string>
-    <string name="scan_template_unsupported">Mẫu phiếu này chưa được hỗ trợ. Vui lòng chọn mẫu 1–5.</string>
+    <string name="scan_template_unsupported">Mẫu phiếu này chưa được hỗ trợ. Vui lòng chọn mẫu 1–6.</string>
+    <string name="ai_grading_loading">AI đang đọc và chấm bài...</string>
+    <string name="ai_grading_loading_sub">Vui lòng đợi trong giây lát (khoảng 3–8 giây)</string>
+    <string name="ai_capture_decode_error">Không thể đọc ảnh vừa chụp. Vui lòng chụp lại!</string>
     <string name="scan_cannot_grade">Chưa thể chấm bài</string>
     <string name="scan_retry">Quét lại</string>
     <string name="scan_no_answer_keys">Đề thi chưa có đáp án. Hãy cập nhật đáp án trước khi chấm.</string>

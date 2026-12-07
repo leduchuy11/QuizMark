@@ -8,16 +8,22 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.quizmark.data.model.AI_GALLERY_MAX_ITEMS
+import com.example.quizmark.data.model.AI_TEMPLATE_ID
 import com.example.quizmark.data.model.FinalGradingResult
 import com.example.quizmark.data.model.ScanResult
 import com.example.quizmark.data.model.ThptExamCodeModel
 import com.example.quizmark.data.model.ThptExamConfig
+import com.example.quizmark.data.remote.AiGradingApiClient
 import com.example.quizmark.data.repository.ExamListRepository
 import com.example.quizmark.data.repository.ExamRepository
 import com.example.quizmark.data.repository.HistoryRepository
 import com.example.quizmark.ui.main.scan.camera.AnswerStatus
 import com.example.quizmark.ui.main.scan.camera.QuestionDetailUI
 import com.example.quizmark.R
+import com.example.quizmark.util.AiGradingEvaluator
+import com.example.quizmark.util.AiResultSheetRenderer
+import com.example.quizmark.util.BitmapExifUtils
 import com.example.quizmark.util.scanner.ExamProcessorFactory
 import com.example.quizmark.util.OriginalScanStore
 import com.example.quizmark.util.requireAnswerKey
@@ -47,6 +53,7 @@ class BatchGradingViewModel @Inject constructor(
     private val examRepository: ExamRepository,
     private val examListRepository: ExamListRepository,
     private val historyRepository: HistoryRepository,
+    private val aiGradingApiClient: AiGradingApiClient,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -55,14 +62,26 @@ class BatchGradingViewModel @Inject constructor(
 
     fun processImagesBatch(uris: List<Uri>, examId: String, rosterId: String?, templateId: Int) {
         viewModelScope.launch(Dispatchers.IO) {
-            val total = uris.size
+            val isAiExam = templateId == AI_TEMPLATE_ID
+            val effectiveUris = if (isAiExam) uris.take(AI_GALLERY_MAX_ITEMS) else uris
+            val truncatedWarning = if (isAiExam && uris.size > AI_GALLERY_MAX_ITEMS) {
+                "Chế độ chấm AI giới hạn tối đa $AI_GALLERY_MAX_ITEMS ảnh/lần (đã bỏ qua ${uris.size - AI_GALLERY_MAX_ITEMS} ảnh vượt quá)."
+            } else {
+                null
+            }
+
+            val total = effectiveUris.size
             val resultsList = mutableListOf<FinalGradingResult>()
 
-            // Khởi tạo Processor phù hợp với loại đề
+            // Khởi tạo Processor phù hợp với loại đề (chỉ dùng cho mẫu 1..5)
             val isThpt = templateId == 1
-            val processor = ExamProcessorFactory.create(templateId) ?: run {
-                _batchState.value = BatchState.Finished(emptyList(), context.getString(R.string.scan_template_unsupported))
-                return@launch
+            val processor = if (!isAiExam) {
+                ExamProcessorFactory.create(templateId) ?: run {
+                    _batchState.value = BatchState.Finished(emptyList(), context.getString(R.string.scan_template_unsupported))
+                    return@launch
+                }
+            } else {
+                null
             }
 
             var finalRosterName = "Ẩn danh"
@@ -74,11 +93,54 @@ class BatchGradingViewModel @Inject constructor(
             val thptExam = if (isThpt) examRepository.getThptExamById(examId) else null
             val basicExam = if (!isThpt) examRepository.getBasicExamById(examId) else null
 
-            for ((index, uri) in uris.withIndex()) {
+            for ((index, uri) in effectiveUris.withIndex()) {
                 _batchState.value = BatchState.Processing(index + 1, total)
 
                 try {
-                    // 1. CHUYỂN URI THÀNH BITMAP
+                    if (isAiExam) {
+                        val exam = basicExam
+                            ?: throw IllegalStateException(context.getString(R.string.scan_exam_unavailable))
+
+                        val orientedBitmap = BitmapExifUtils.decodeOrientedBitmapFromUri(context, uri)
+                            ?: throw IllegalStateException("Không thể đọc dữ liệu ảnh từ thư viện.")
+
+                        val aiResponse = aiGradingApiClient.gradeExamSheet(exam, orientedBitmap)
+                        val evaluated = AiGradingEvaluator.evaluate(
+                            exam = exam,
+                            response = aiResponse,
+                            roster = roster,
+                            classrooms = classrooms
+                        )
+
+                        val paintedBitmap = AiResultSheetRenderer.render(orientedBitmap, evaluated)
+                        val originalPath = OriginalScanStore.save(context, orientedBitmap)
+                        if (paintedBitmap !== orientedBitmap) {
+                            orientedBitmap.recycle()
+                        }
+
+                        val finalResult = FinalGradingResult(
+                            studentName = evaluated.studentName,
+                            sbd = evaluated.sbd,
+                            examCode = evaluated.examCode,
+                            score = evaluated.score,
+                            correctCount = evaluated.correctCount,
+                            wrongCount = evaluated.wrongCount,
+                            blankCount = evaluated.blankCount,
+                            totalQuestions = evaluated.totalQuestions,
+                            processedImage = paintedBitmap,
+                            detailedQuestions = evaluated.detailedQuestions,
+                            templateId = AI_TEMPLATE_ID,
+                            originalImagePath = originalPath,
+                            classId = evaluated.classId,
+                            className = evaluated.className
+                        )
+
+                        historyRepository.saveRecord(context, finalResult, rosterId, finalRosterName)
+                        resultsList.add(finalResult)
+                        continue
+                    }
+
+                    // 1. CHUYỂN URI THÀNH BITMAP (LUỒNG OPENCV MẪU 1..5)
                     val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
                     } else {
@@ -98,7 +160,7 @@ class BatchGradingViewModel @Inject constructor(
                     }
 
                     // 2. CHẠY OPENCV NHẬN DIỆN (Sử dụng ảnh đã được nắn thẳng)
-                    val scanResult = processor.process(processedBitmap)
+                    val scanResult = processor!!.process(processedBitmap)
 
                     // 3. TÌM THÔNG TIN HỌC SINH & LỚP HỌC GỐC TỪ SBD
                     val scannedSbd = scanResult.sbd ?: "Trống"
@@ -198,7 +260,7 @@ class BatchGradingViewModel @Inject constructor(
             val errors = resultsList.mapIndexedNotNull { index, result ->
                 result.errorMessage?.let { context.getString(R.string.scan_image_error, index + 1, it) }
             }
-            val warningMsg = (errors + listOfNotNull(generateDuplicateWarning(resultsList, rosterId)))
+            val warningMsg = (listOfNotNull(truncatedWarning) + errors + listOfNotNull(generateDuplicateWarning(resultsList, rosterId)))
                 .joinToString("\n").takeIf { it.isNotBlank() }
             _batchState.value = BatchState.Finished(resultsList, warningMsg)
         }

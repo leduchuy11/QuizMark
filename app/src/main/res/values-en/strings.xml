@@ -454,7 +454,10 @@
     <string name="debug_model_use">Use offline AI for scanning</string>
     <string name="debug_model_help">Practice model trained on generated images. Turn off to compare with the original scanner.</string>
     <string name="debug_model_unavailable">Model unavailable. Scanning uses the original rule. Restart the app to try again.</string>
-    <string name="scan_template_unsupported">This sheet template is not supported. Please choose template 1–5.</string>
+    <string name="scan_template_unsupported">This sheet template is not supported. Please choose template 1–6.</string>
+    <string name="ai_grading_loading">AI is reading and grading...</string>
+    <string name="ai_grading_loading_sub">Please wait a moment (about 3–8 seconds)</string>
+    <string name="ai_capture_decode_error">Could not decode captured photo. Please try again!</string>
     <string name="scan_cannot_grade">Unable to grade</string>
     <string name="scan_retry">Scan again</string>
     <string name="scan_no_answer_keys">This exam has no answer keys. Add answers before grading.</string>

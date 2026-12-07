@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     id("org.jetbrains.kotlin.android")
@@ -6,6 +8,16 @@ plugins {
     id("kotlin-kapt")
     id("com.google.dagger.hilt.android")
 }
+
+val localProps = Properties().apply {
+    val propFile = rootProject.file("local.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+val aiApiBaseUrl: String = localProps.getProperty("AI_API_BASE_URL", "").trim()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
 
 android {
     namespace = "com.example.quizmark"
@@ -23,6 +35,7 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "AI_API_BASE_URL", "\"$aiApiBaseUrl\"")
     }
 
     buildTypes {
@@ -130,6 +143,10 @@ dependencies {
 
     // Gson (Giúp chuyển đổi dữ liệu gửi cho WorkManager dễ dàng hơn)
     implementation("com.google.code.gson:gson:2.10.1")
+
+    // HTTP client gọi API chấm AI & ExifInterface xoay ảnh chuẩn hướng
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     implementation("com.amazonaws:aws-android-sdk-s3:2.39.0")
     implementation("com.amazonaws:aws-android-sdk-mobile-client:2.39.0")
