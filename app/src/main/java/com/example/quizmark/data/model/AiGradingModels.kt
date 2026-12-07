@@ -1,14 +1,17 @@
 package com.example.quizmark.data.model
 
+import com.example.quizmark.util.scanner.BubbleState
 import com.example.quizmark.util.scanner.ExamProcessorFactory
 
 const val AI_TEMPLATE_ID = 6
 const val AI_GALLERY_MAX_ITEMS = 10
+const val AI_SHEET_STYLE_BUBBLE_GRID = "bubble_grid"
+const val AI_SHEET_STYLE_FREEFORM = "freeform_text"
 
 /**
  * Kiểm tra mẫu phiếu được hỗ trợ chấm trong app:
  * - Mẫu 1..5: Quét offline bằng OpenCV + ONNX
- * - Mẫu 6: Chấm bằng Gemini AI qua AWS Lambda
+ * - Mẫu 6: Chấm bằng Gemini AI qua AWS Lambda (kết hợp OpenCV + ONNX cho phiếu ô tròn)
  */
 fun isSupportedGradingTemplate(templateId: Int): Boolean =
     ExamProcessorFactory.supports(templateId) || templateId == AI_TEMPLATE_ID
@@ -30,11 +33,19 @@ data class AiExamCodePayload(
     val answers: Map<String, String>
 )
 
+data class AiAnswerBlock(
+    val startQuestion: Int = 0,
+    val endQuestion: Int = 0,
+    val box2d: List<Int>? = emptyList() // [ymin, xmin, ymax, xmax] theo thang chuẩn hóa 0..1000
+)
+
 data class AiGradeResponse(
     val modelUsed: String? = null,
     val sbd: String? = null,
     val studentName: String? = null,
     val examCode: String? = null,
+    val sheetStyle: String? = null,
+    val answerBlocks: List<AiAnswerBlock>? = emptyList(),
     val answers: List<AiQuestionEvaluation>? = emptyList()
 )
 
@@ -48,4 +59,20 @@ data class AiQuestionEvaluation(
 
 data class AiErrorPayload(
     val message: String? = null
+)
+
+data class DetectedAiBubble(
+    val questionNumber: Int,
+    val choice: String, // "A", "B", "C", "D"
+    val cx: Float,
+    val cy: Float,
+    val radius: Float,
+    val state: BubbleState
+)
+
+data class AiExtractedQuestion(
+    val questionNumber: Int,
+    val selectedAnswer: String?,
+    val isError: Boolean,
+    val bubbles: List<DetectedAiBubble>
 )

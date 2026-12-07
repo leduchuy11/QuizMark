@@ -15,16 +15,22 @@ object BubbleClassifierProvider {
 
     fun init(context: Context, openCvReady: Boolean) {
         appContext = context.applicationContext
-        if (!BuildConfig.DEBUG || !openCvReady) return
+        if (!openCvReady) return
         try {
             model = OnnxBubbleClassifier.load(context)
-            Log.i(TAG, "Practice model v1 ready (offline, OpenCV DNN)")
+            Log.i(TAG, "Bubble classifier ONNX ready (offline, OpenCV DNN)")
         } catch (e: Exception) {
-            Log.e(TAG, "Could not load practice model; using the original threshold", e)
+            Log.e(TAG, "Could not load bubble ONNX model; falling back to threshold", e)
         }
     }
 
     val isModelReady: Boolean get() = BuildConfig.DEBUG && model?.isAvailable == true
+
+    /**
+     * Luôn trả về OnnxBubbleClassifier cho mẫu chấm AI (templateId = 6) chạy im lặng
+     * mà không phụ thuộc công tắc Debug của các mẫu 1..5.
+     */
+    fun onnxForAiTemplate(): OnnxBubbleClassifier? = model?.takeIf { it.isAvailable }
 
     fun isEnabled(): Boolean = BuildConfig.DEBUG &&
         appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.getBoolean(KEY_ENABLED, false) == true

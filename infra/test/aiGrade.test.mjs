@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 // Để test chạy độc lập bằng Node.js mà không bắt buộc cài @aws-sdk/client-ssm trước,
 // ta import trực tiếp aiGrade.mjs sau khi kiểm tra hoặc truyền mock ssmClient + fetchImpl.
-const { createAiGradeHandler, validateRequestPayload, resetCachedApiKeyForTest } = await import("../src/aiGrade.mjs");
+const { createAiGradeHandler, validateRequestPayload, normalizeGeminiResult, resetCachedApiKeyForTest } = await import("../src/aiGrade.mjs");
 
 const sampleExam = {
   name: "Kiểm tra 15p",
@@ -98,4 +98,124 @@ test("createAiGradeHandler tự động fallback sang gemini-3.8-flash khi gemin
   assert.equal(payload.answers[0].selectedAnswer, "A");
   assert.equal(payload.answers[2].isError, true);
   assert.equal(payload.answers[2].selectedAnswer, null);
+});
+
+test("createAiGradeHandler trượt qua chuỗi 5 model Free Tier khi gặp 503, TimeoutError và 429 liên tiếp", async () => {
+  resetCachedApiKeyForTest();
+  const calledModels = [];
+
+  const mockSsm = {
+    send: async () => ({ Parameter: { Value: "test-secret-key" } })
+  };
+
+  const mockFetch = async (url) => {
+    const match = url.match(/models\/([^:]+):generateContent/);
+    const model = decodeURIComponent(match[1]);
+    calledModels.push(model);
+
+    if (model === "gemini-4-hydrogen" || model === "gemini-3.8-flash") {
+      return new Response("Service Unavailable", { status: 503 });
+    }
+    if (model === "gemini-3.6-flash") {
+      const timeoutErr = new Error("The operation was aborted due to timeout");
+      timeoutErr.name = "TimeoutError";
+      throw timeoutErr;
+    }
+    if (model === "gemini-3.5-flash-lite") {
+      return new Response("Quota exceeded", { status: 429 });
+    }
+
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    sbd: "1001",
+                    studentName: "Nguyễn Văn An",
+                    examCode: "101",
+                    sheetStyle: "freeform_text",
+                    answerBlocks: [],
+                    answers: [
+                      { questionNumber: 1, selectedAnswer: "A", correctAnswer: "A", isCorrect: true, isError: false },
+                      { questionNumber: 2, selectedAnswer: "C", correctAnswer: "C", isCorrect: true, isError: false },
+                      { questionNumber: 3, selectedAnswer: "D", correctAnswer: "D", isCorrect: true, isError: false }
+                    ]
+                  })
+                }
+              ]
+            }
+          }
+        ]
+      }),
+      { status: 200 }
+    );
+  };
+
+  const handler = createAiGradeHandler({
+    ssmClient: mockSsm,
+    fetchImpl: mockFetch,
+    env: {
+      GEMINI_MODEL: "gemini-4-hydrogen",
+      GEMINI_FALLBACK_MODELS: "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-flash-lite-latest"
+    }
+  });
+
+  const response = await handler({
+    body: JSON.stringify({
+      exam: sampleExam,
+      imageBase64: Buffer.from("fake-jpeg-bytes").toString("base64"),
+      mimeType: "image/jpeg"
+    })
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(calledModels, [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest"
+  ]);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.modelUsed, "gemini-flash-lite-latest");
+});
+
+test("normalizeGeminiResult giữ đúng sheetStyle bubble_grid và lọc answerBlocks hợp lệ", () => {
+  const normalized = normalizeGeminiResult(
+    {
+      sbd: "1001",
+      studentName: "An",
+      examCode: "101",
+      sheetStyle: "bubble_grid",
+      answerBlocks: [
+        { startQuestion: 1, endQuestion: 10, box2d: [200, 100, 800, 450] },
+        { startQuestion: 11, endQuestion: 25, box2d: [200, 500, 800, 850] }, // vượt questionCount=20 -> bị lọc
+        { startQuestion: 11, endQuestion: 20, box2d: [800, 500, 200, 850] } // ymax <= ymin -> bị lọc
+      ],
+      answers: []
+    },
+    20
+  );
+
+  assert.equal(normalized.sheetStyle, "bubble_grid");
+  assert.equal(normalized.answerBlocks.length, 1);
+  assert.deepEqual(normalized.answerBlocks[0], {
+    startQuestion: 1,
+    endQuestion: 10,
+    box2d: [200, 100, 800, 450]
+  });
+
+  const freeform = normalizeGeminiResult(
+    {
+      sheetStyle: "freeform_text",
+      answerBlocks: [{ startQuestion: 1, endQuestion: 5, box2d: [100, 100, 500, 500] }],
+      answers: []
+    },
+    5
+  );
+  assert.equal(freeform.sheetStyle, "freeform_text");
+  assert.deepEqual(freeform.answerBlocks, []);
 });

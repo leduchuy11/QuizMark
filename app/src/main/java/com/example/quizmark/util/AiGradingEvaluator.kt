@@ -1,7 +1,9 @@
 package com.example.quizmark.util
 
+import com.example.quizmark.data.model.AiExtractedQuestion
 import com.example.quizmark.data.model.AiGradeResponse
 import com.example.quizmark.data.model.ClassroomModel
+import com.example.quizmark.data.model.DetectedAiBubble
 import com.example.quizmark.data.model.ExamModel
 import com.example.quizmark.data.model.RosterModel
 import com.example.quizmark.ui.main.scan.camera.AnswerStatus
@@ -18,14 +20,16 @@ data class AiEvaluatedSheet(
     val totalQuestions: Int,
     val detailedQuestions: List<QuestionDetailUI>,
     val classId: String,
-    val className: String
+    val className: String,
+    val detectedBubbles: List<DetectedAiBubble> = emptyList()
 )
 
 /**
  * Bộ chấm đối chiếu chéo (Hybrid Verification) ở phía Kotlin:
  * - Bắt buộc khớp Mã đề bằng requireAnswerKey (thiếu hoặc lệch mã sẽ ném AnswerKeyMismatchException).
- * - Không tin mù quáng vào cờ isCorrect hoặc tổng điểm từ AI, mà tự đối chiếu từng câu 1..questionCount
- *   với bộ đáp án gốc trong ExamModel.
+ * - Khi là phiếu ô tròn và có kết quả cắt ô từ model ONNX riêng (onnxOverrides), ưu tiên đáp án từ ONNX;
+ *   những dòng không tách được 4 ô tròn hoặc là đề chữ khoanh bút bi sẽ dùng đáp án từ Gemini.
+ * - Tự đối chiếu từng câu 1..questionCount với bộ đáp án gốc trong ExamModel để tính điểm chính xác 100%.
  */
 object AiGradingEvaluator {
     private val VALID_CHOICES = setOf("A", "B", "C", "D")
@@ -34,7 +38,8 @@ object AiGradingEvaluator {
         exam: ExamModel,
         response: AiGradeResponse,
         roster: RosterModel? = null,
-        classrooms: List<ClassroomModel> = emptyList()
+        classrooms: List<ClassroomModel> = emptyList(),
+        onnxOverrides: Map<Int, AiExtractedQuestion> = emptyMap()
     ): AiEvaluatedSheet {
         val normalizedExamCode = cleanNullableField(response.examCode)
         val matchedCodeModel = requireAnswerKey(normalizedExamCode, exam.codes) { it.code }
@@ -85,9 +90,68 @@ object AiGradingEvaluator {
         var wrongCount = 0
         var blankCount = 0
         val detailList = ArrayList<QuestionDetailUI>(totalQuestions)
+        val allDetectedBubbles = ArrayList<DetectedAiBubble>()
 
         for (qNum in 1..totalQuestions) {
             val correctAns = cleanNullableField(correctAnswersMap[qNum.toString()])?.uppercase()
+            val onnxQuestion = onnxOverrides[qNum]
+
+            if (onnxQuestion != null) {
+                allDetectedBubbles.addAll(onnxQuestion.bubbles)
+                val selected = cleanNullableField(onnxQuestion.selectedAnswer)?.uppercase()
+                val isInvalidLetter = selected != null && selected !in VALID_CHOICES
+                val isAmbiguous = onnxQuestion.isError || isInvalidLetter
+
+                when {
+                    isAmbiguous -> {
+                        wrongCount++
+                        detailList.add(
+                            QuestionDetailUI(
+                                displayLabel = qNum.toString(),
+                                studentAns = "Lỗi",
+                                correctAns = correctAns ?: "?",
+                                status = AnswerStatus.WRONG
+                            )
+                        )
+                    }
+                    selected == null -> {
+                        blankCount++
+                        detailList.add(
+                            QuestionDetailUI(
+                                displayLabel = qNum.toString(),
+                                studentAns = "-",
+                                correctAns = correctAns ?: "?",
+                                status = AnswerStatus.BLANK
+                            )
+                        )
+                    }
+                    correctAns != null && selected == correctAns -> {
+                        correctCount++
+                        detailList.add(
+                            QuestionDetailUI(
+                                displayLabel = qNum.toString(),
+                                studentAns = selected,
+                                correctAns = correctAns,
+                                status = AnswerStatus.CORRECT
+                            )
+                        )
+                    }
+                    else -> {
+                        wrongCount++
+                        detailList.add(
+                            QuestionDetailUI(
+                                displayLabel = qNum.toString(),
+                                studentAns = selected,
+                                correctAns = correctAns ?: "?",
+                                status = AnswerStatus.WRONG
+                            )
+                        )
+                    }
+                }
+                continue
+            }
+
+            // Fallback sang kết quả đọc từ Gemini (đề chữ khoanh bút bi hoặc dòng không tách đủ 4 ô tròn)
             val entries = groupedByQuestion[qNum].orEmpty()
 
             if (entries.isEmpty()) {
@@ -104,7 +168,6 @@ object AiGradingEvaluator {
             }
 
             if (entries.size > 1) {
-                // Nếu AI trả trùng 2 bản ghi cho cùng 1 câu -> coi là lỗi khoanh đè không rõ ràng
                 wrongCount++
                 detailList.add(
                     QuestionDetailUI(
@@ -187,7 +250,8 @@ object AiGradingEvaluator {
             totalQuestions = totalQuestions,
             detailedQuestions = detailList,
             classId = finalClassId,
-            className = finalClassName
+            className = finalClassName,
+            detectedBubbles = allDetectedBubbles
         )
     }
 

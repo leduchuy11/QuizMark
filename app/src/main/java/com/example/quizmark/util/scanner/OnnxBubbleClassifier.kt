@@ -19,21 +19,25 @@ class OnnxBubbleClassifier private constructor(private val net: Net) : BubbleCla
 
     // Camera and gallery may share this Net. setInput + forward must stay together.
     @Synchronized
-    override fun isFilled(gray: Mat, cellRect: Rect, thresholdFilled: Boolean): Boolean {
-        if (!isAvailable) return thresholdFilled
+    fun classifyCell(gray: Mat, cellRect: Rect, thresholdFilled: Boolean): BubbleState {
+        val fallbackState = if (thresholdFilled) BubbleState.FILLED else BubbleState.EMPTY
+        if (!isAvailable) return fallbackState
         return try {
             val cell = Mat(gray, cellRect)
             try {
-                BubbleDecision.isFilled(infer(cell), thresholdFilled)
+                BubbleDecision.classify(infer(cell), thresholdFilled).state
             } finally {
                 cell.release()
             }
         } catch (e: Exception) {
             isAvailable = false
             Log.e(TAG, "Model failed; using the original threshold until app restart", e)
-            thresholdFilled
+            fallbackState
         }
     }
+
+    override fun isFilled(gray: Mat, cellRect: Rect, thresholdFilled: Boolean): Boolean =
+        classifyCell(gray, cellRect, thresholdFilled) == BubbleState.FILLED
 
     private fun infer(grayCell: Mat): FloatArray {
         val resized = Mat()

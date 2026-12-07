@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import com.example.quizmark.ui.main.scan.camera.AnswerStatus
+import com.example.quizmark.util.scanner.BubbleState
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -55,6 +56,58 @@ object AiResultSheetRenderer {
         val destPhotoRect = Rect(0, 0, targetWidth, photoHeight)
         val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         canvas.drawBitmap(sourceBitmap, null, destPhotoRect, bitmapPaint)
+
+        // 1b. Nếu là phiếu ô tròn đã qua model ONNX -> vẽ vòng màu trực tiếp lên từng ô
+        if (evaluated.detectedBubbles.isNotEmpty() && sourceBitmap.width > 0 && sourceBitmap.height > 0) {
+            val imgScaleX = targetWidth.toFloat() / sourceBitmap.width.toFloat()
+            val imgScaleY = photoHeight.toFloat() / sourceBitmap.height.toFloat()
+            val imgScaleAvg = (imgScaleX + imgScaleY) / 2f
+
+            val detailByQuestion = evaluated.detailedQuestions.associateBy { it.displayLabel.toIntOrNull() }
+            val ringCorrect = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#22C55E")
+                style = Paint.Style.STROKE
+                strokeWidth = 4.5f * scale
+            }
+            val ringWrong = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#EF4444")
+                style = Paint.Style.STROKE
+                strokeWidth = 4.5f * scale
+            }
+            val ringDuplicate = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#EAB308")
+                style = Paint.Style.STROKE
+                strokeWidth = 4.5f * scale
+            }
+            val ringErased = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#0284C7")
+                style = Paint.Style.STROKE
+                strokeWidth = 4.2f * scale
+            }
+            val ringEmpty = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(120, 148, 163, 184)
+                style = Paint.Style.STROKE
+                strokeWidth = 1.5f * scale
+            }
+
+            for (bubble in evaluated.detectedBubbles) {
+                val drawCx = bubble.cx * imgScaleX
+                val drawCy = bubble.cy * imgScaleY
+                val drawR = (bubble.radius * imgScaleAvg).coerceAtLeast(4f * scale)
+                val detail = detailByQuestion[bubble.questionNumber]
+
+                val paint = when (bubble.state) {
+                    BubbleState.ERASED -> ringErased
+                    BubbleState.EMPTY -> ringEmpty
+                    BubbleState.FILLED -> when {
+                        detail?.studentAns == "Lỗi" -> ringDuplicate
+                        detail?.status == AnswerStatus.CORRECT -> ringCorrect
+                        else -> ringWrong
+                    }
+                }
+                canvas.drawCircle(drawCx, drawCy, drawR, paint)
+            }
+        }
 
         // Đường kẻ phân tách ảnh và bảng kết quả
         val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

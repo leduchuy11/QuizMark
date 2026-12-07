@@ -1,5 +1,6 @@
 package com.example.quizmark.util.scanner
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,5 +35,14 @@ class BubbleDecisionTest {
             assertTrue(BubbleDecision.isFilled(bad, true))
             assertFalse(BubbleDecision.isFilled(bad, false))
         }
+    }
+
+    @Test fun classifyDistinguishesEmptyFilledAndErased() {
+        assertEquals(BubbleState.EMPTY, BubbleDecision.classify(floatArrayOf(6f, -2f, -2f), true).state)
+        assertEquals(BubbleState.FILLED, BubbleDecision.classify(floatArrayOf(-2f, 6f, -2f), false).state)
+        assertEquals(BubbleState.ERASED, BubbleDecision.classify(floatArrayOf(-2f, -2f, 6f), true).state)
+        // Dưới ngưỡng tin cậy 0.6 -> fallback về thresholdFilled (EMPTY hoặc FILLED, không đoán ERASED)
+        assertEquals(BubbleState.FILLED, BubbleDecision.classify(floatArrayOf(0f, 0f, 1f), true).state)
+        assertEquals(BubbleState.EMPTY, BubbleDecision.classify(floatArrayOf(0f, 0f, 1f), false).state)
     }
 }

@@ -1,15 +1,18 @@
 package com.example.quizmark.util
 
 import com.example.quizmark.data.model.AI_TEMPLATE_ID
+import com.example.quizmark.data.model.AiExtractedQuestion
 import com.example.quizmark.data.model.AiGradeResponse
 import com.example.quizmark.data.model.AiQuestionEvaluation
 import com.example.quizmark.data.model.ClassroomModel
+import com.example.quizmark.data.model.DetectedAiBubble
 import com.example.quizmark.data.model.ExamCodeModel
 import com.example.quizmark.data.model.ExamModel
 import com.example.quizmark.data.model.RosterModel
 import com.example.quizmark.data.model.StudentModel
 import com.example.quizmark.data.model.isSupportedGradingTemplate
 import com.example.quizmark.ui.main.scan.camera.AnswerStatus
+import com.example.quizmark.util.scanner.BubbleState
 import com.example.quizmark.util.scanner.ExamProcessorFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -177,5 +180,57 @@ class AiGradingEvaluatorTest {
         assertFalse(ExamProcessorFactory.supports(AI_TEMPLATE_ID))
         assertFalse(isSupportedGradingTemplate(0))
         assertFalse(isSupportedGradingTemplate(7))
+    }
+
+    @Test
+    fun onnxOverridesTakePriorityOverGeminiAndKeepErasedBubbleMetadata() {
+        // Câu 1: Gemini nhìn nhầm vết tẩy mờ là chọn nhầm B, nhưng model ONNX xác định B = ERASED và A = FILLED (Đúng!)
+        // Câu 2: Không có trong onnxOverrides (dòng không tách được 4 ô) -> fallback dùng đáp án C của Gemini (Đúng!)
+        // Câu 3: Model ONNX phát hiện tô đúp 2 ô -> lỗi (Sai)
+        val response = AiGradeResponse(
+            examCode = "012",
+            sbd = "1001",
+            studentName = "Nguyễn Văn An",
+            answers = listOf(
+                AiQuestionEvaluation(questionNumber = 1, selectedAnswer = "B", isError = false),
+                AiQuestionEvaluation(questionNumber = 2, selectedAnswer = "C", isError = false),
+                AiQuestionEvaluation(questionNumber = 3, selectedAnswer = "B", isError = false)
+            )
+        )
+        val q1Bubbles = listOf(
+            DetectedAiBubble(1, "A", 100f, 200f, 12f, BubbleState.FILLED),
+            DetectedAiBubble(1, "B", 140f, 200f, 12f, BubbleState.ERASED),
+            DetectedAiBubble(1, "C", 180f, 200f, 12f, BubbleState.EMPTY),
+            DetectedAiBubble(1, "D", 220f, 200f, 12f, BubbleState.EMPTY)
+        )
+        val q3Bubbles = listOf(
+            DetectedAiBubble(3, "A", 100f, 280f, 12f, BubbleState.FILLED),
+            DetectedAiBubble(3, "B", 140f, 280f, 12f, BubbleState.FILLED),
+            DetectedAiBubble(3, "C", 180f, 280f, 12f, BubbleState.EMPTY),
+            DetectedAiBubble(3, "D", 220f, 280f, 12f, BubbleState.EMPTY)
+        )
+        val onnxOverrides = mapOf(
+            1 to AiExtractedQuestion(1, selectedAnswer = "A", isError = false, bubbles = q1Bubbles),
+            3 to AiExtractedQuestion(3, selectedAnswer = null, isError = true, bubbles = q3Bubbles)
+        )
+
+        val evaluated = AiGradingEvaluator.evaluate(
+            exam = singleCodeExam,
+            response = response,
+            onnxOverrides = onnxOverrides
+        )
+
+        assertEquals(2, evaluated.correctCount) // Câu 1 (ONNX thắng Gemini), Câu 2 (fallback Gemini)
+        assertEquals(1, evaluated.wrongCount)   // Câu 3 (ONNX báo tô đúp)
+        assertEquals(2, evaluated.blankCount)   // Câu 4, 5 bỏ trống
+        assertEquals(4.0, evaluated.score, 1e-6)
+        assertEquals("A", evaluated.detailedQuestions[0].studentAns)
+        assertEquals(AnswerStatus.CORRECT, evaluated.detailedQuestions[0].status)
+        assertEquals("C", evaluated.detailedQuestions[1].studentAns)
+        assertEquals(AnswerStatus.CORRECT, evaluated.detailedQuestions[1].status)
+        assertEquals("Lỗi", evaluated.detailedQuestions[2].studentAns)
+        assertEquals(AnswerStatus.WRONG, evaluated.detailedQuestions[2].status)
+        assertEquals(8, evaluated.detectedBubbles.size)
+        assertEquals(1, evaluated.detectedBubbles.count { it.state == BubbleState.ERASED })
     }
 }

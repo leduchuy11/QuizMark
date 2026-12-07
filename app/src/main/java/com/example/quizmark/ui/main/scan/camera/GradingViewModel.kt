@@ -2,6 +2,7 @@ package com.example.quizmark.ui.main.scan.camera
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.quizmark.data.model.AI_SHEET_STYLE_BUBBLE_GRID
 import com.example.quizmark.data.model.AI_TEMPLATE_ID
 import com.example.quizmark.data.model.FinalGradingResult
 import com.example.quizmark.data.model.ScanResult
@@ -13,6 +14,8 @@ import com.example.quizmark.data.repository.ExamRepository
 import com.example.quizmark.data.repository.HistoryRepository
 import com.example.quizmark.util.AiGradingEvaluator
 import com.example.quizmark.util.AiResultSheetRenderer
+import com.example.quizmark.util.scanner.AiBubbleGridExtractor
+import com.example.quizmark.util.scanner.BubbleClassifierProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -219,11 +222,33 @@ class GradingViewModel @Inject constructor(
                 }.getOrDefault(emptyList())
 
                 val aiResponse = aiGradingApiClient.gradeExamSheet(basicExam, capturedBitmap)
+                val onnxOverrides = if (
+                    aiResponse.sheetStyle == AI_SHEET_STYLE_BUBBLE_GRID &&
+                    !aiResponse.answerBlocks.isNullOrEmpty()
+                ) {
+                    val onnxClassifier = BubbleClassifierProvider.onnxForAiTemplate()
+                    if (onnxClassifier != null) {
+                        withContext(Dispatchers.Default) {
+                            AiBubbleGridExtractor.extract(
+                                sourceBitmap = capturedBitmap,
+                                questionCount = basicExam.questionCount,
+                                blocks = aiResponse.answerBlocks,
+                                classifier = onnxClassifier
+                            )
+                        }
+                    } else {
+                        emptyMap()
+                    }
+                } else {
+                    emptyMap()
+                }
+
                 val evaluated = AiGradingEvaluator.evaluate(
                     exam = basicExam,
                     response = aiResponse,
                     roster = roster,
-                    classrooms = classrooms
+                    classrooms = classrooms,
+                    onnxOverrides = onnxOverrides
                 )
 
                 val renderedSheet = withContext(Dispatchers.Default) {
