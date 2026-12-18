@@ -12,44 +12,29 @@ const VALID_CHOICES = new Set(["A", "B", "C", "D"]);
 const GROQ_RESPONSE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["sbd", "studentName", "examCode", "answers"],
+  required: ["sbd", "studentName", "examCode", "answersCompact"],
   properties: {
     sbd: { type: ["string", "null"] },
     studentName: { type: ["string", "null"] },
     examCode: { type: ["string", "null"] },
-    answers: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["questionNumber", "selectedAnswer", "correctAnswer", "isCorrect", "isError"],
-        properties: {
-          questionNumber: { type: "integer" },
-          selectedAnswer: { type: ["string", "null"] },
-          correctAnswer: { type: ["string", "null"] },
-          isCorrect: { type: "boolean" },
-          isError: { type: "boolean" }
-        }
-      }
-    }
+    answersCompact: { type: "string" }
   }
 };
 
 const GROQ_SYSTEM_PROMPT = [
-  "Bạn là hệ thống chấm bài thi trắc nghiệm chính xác cao của ứng dụng QuizMark.",
-  "Nhiệm vụ: Đọc ảnh chụp bài làm 1 mặt giấy của thí sinh (khoanh tròn A/B/C/D, tô ô tròn, hoặc viết tay 1A, 2B...) và trả về DUY NHẤT một JSON object hợp lệ khớp cấu trúc { sbd, studentName, examCode, answers }.",
+  "Bạn là hệ thống đọc bài thi trắc nghiệm chính xác cao của ứng dụng QuizMark.",
+  "Nhiệm vụ: Đọc ảnh chụp bài làm 1 mặt giấy của thí sinh (khoanh tròn A/B/C/D, tô ô tròn, hoặc viết tay 1A, 2B...) và trả về DUY NHẤT một JSON object khớp cấu trúc { sbd, studentName, examCode, answersCompact }.",
   "Quy tắc bắt buộc:",
   "1. Đọc chính xác Mã đề (examCode), Số báo danh/Mã HS (sbd) và Họ tên (studentName). Tuyệt đối KHÔNG bịa Mã đề nếu không thấy trên giấy (trả null). Giữ nguyên số 0 ở đầu (VD: '012').",
-  "2. Với từng câu từ 1 đến questionCount:",
-  "   - Chọn rõ 1 đáp án A, B, C, D (kể cả gạch bỏ đáp án cũ và chọn lại đáp án mới): selectedAnswer = 'A'|'B'|'C'|'D', isError = false.",
-  "   - Bỏ trống không làm: selectedAnswer = null, isError = false.",
-  "   - Khoanh/tô từ 2 đáp án trở lên mà không gạch bỏ, hoặc tẩy xóa nhòe không đọc được: selectedAnswer = null, isError = true.",
-  "3. Tra đúng mã đề examCode trong JSON đáp án để điền correctAnswer và isCorrect."
+  "2. Chuỗi answersCompact viết liền ngắn gọn đủ từ câu 1 đến questionCount theo mẫu '1:A,2:B,3:-,4:X,...':",
+  "   - 'A', 'B', 'C', hoặc 'D': thí sinh chọn rõ 1 đáp án (kể cả đã gạch bỏ đáp án cũ và chọn lại 1 đáp án mới).",
+  "   - '-': thí sinh bỏ trống không làm.",
+  "   - 'X': thí sinh khoanh/tô từ 2 đáp án trở lên mà không gạch bỏ, hoặc tẩy xóa nhòe không phân biệt được."
 ].join("\n");
 
 const GRADE_RESPONSE_SCHEMA = {
   type: "OBJECT",
-  required: ["sbd", "studentName", "examCode", "sheetStyle", "answerBlocks", "answers"],
+  required: ["sbd", "studentName", "examCode", "sheetStyle", "answerBlocks", "answersCompact"],
   properties: {
     sbd: {
       type: "STRING",
@@ -91,50 +76,34 @@ const GRADE_RESPONSE_SCHEMA = {
         }
       }
     },
-    answers: {
-      type: "ARRAY",
-      description: "Danh sách kết quả từ câu 1 đến questionCount.",
-      items: {
-        type: "OBJECT",
-        required: ["questionNumber", "selectedAnswer", "correctAnswer", "isCorrect", "isError"],
-        properties: {
-          questionNumber: { type: "INTEGER" },
-          selectedAnswer: {
-            type: "STRING",
-            nullable: true,
-            description: "Đáp án thí sinh chọn ('A', 'B', 'C', hoặc 'D'), null nếu bỏ trống hoặc lỗi khoanh nhiều đáp án."
-          },
-          correctAnswer: {
-            type: "STRING",
-            nullable: true,
-            description: "Đáp án đúng theo mã đề tương ứng trong JSON đề thi."
-          },
-          isCorrect: { type: "BOOLEAN" },
-          isError: {
-            type: "BOOLEAN",
-            description: "true nếu thí sinh khoanh từ 2 đáp án trở lên mà không gạch bỏ rõ ràng, hoặc tẩy xóa nhòe không đọc được."
-          }
-        }
-      }
+    answersCompact: {
+      type: "STRING",
+      description:
+        "Chuỗi nén đủ từ câu 1 đến questionCount dạng '1:A,2:B,3:-,4:X,...' (A/B/C/D = đáp án chọn, - = bỏ trống, X = lỗi khoanh >=2 đáp án hoặc tẩy xóa không đọc được)."
     }
   }
 };
 
 const SYSTEM_PROMPT = [
-  "Bạn là hệ thống chấm bài thi trắc nghiệm chính xác cao của ứng dụng QuizMark.",
-  "Nhiệm vụ: Đọc ảnh chụp bài làm 1 mặt giấy của thí sinh (có thể là phiếu tô ô tròn tự thiết kế, tờ đề in khoanh tròn, hoặc viết tay dạng 1A, 2B...) và đối chiếu với JSON đáp án đúng được cung cấp.",
+  "Bạn là hệ thống đọc bài thi trắc nghiệm chính xác cao của ứng dụng QuizMark.",
+  "Nhiệm vụ: Đọc ảnh chụp bài làm 1 mặt giấy của thí sinh (có thể là phiếu tô ô tròn tự thiết kế, tờ đề in khoanh tròn, hoặc viết tay dạng 1A, 2B...).",
   "Quy tắc bắt buộc:",
   "1. Đọc chính xác Mã đề (examCode), Số báo danh/Mã HS (sbd) và Họ tên (studentName). Tuyệt đối KHÔNG tự bịa Mã đề nếu trên giấy không ghi hoặc không đọc được (trả về null).",
   "2. Giữ nguyên các chữ số 0 đứng đầu của sbd và examCode (ví dụ '012').",
   "3. Phân loại sheetStyle:",
   "   - Trả 'bubble_grid' CHỈ khi trên giấy có bảng lưới các ô tròn/bầu dục A, B, C, D xếp thẳng hàng thẳng cột để thí sinh tô kín bên trong. Khi đó, trả về answerBlocks gồm các khối cột dọc liên tiếp (startQuestion..endQuestion) với box2d = [ymin, xmin, ymax, xmax] thang 0..1000 bao khít CHỈ vùng 4 cột bóng tròn A..D (loại bỏ cột số thứ tự câu ở bên trái và dòng tiêu đề ở trên).",
   "   - Trả 'freeform_text' và answerBlocks = [] nếu là tờ đề có nội dung câu hỏi/phương án chữ (thí sinh khoanh vòng bút bi quanh A./B./C./D.) hoặc viết tay tự do.",
-  "4. Với từng câu từ 1 đến questionCount:",
-  "   - Nếu thí sinh chọn rõ 1 đáp án trong A, B, C, D (kể cả đã gạch chéo/tẩy bỏ rõ đáp án cũ và chọn lại 1 đáp án mới): trả selectedAnswer là chữ in hoa đó ('A'|'B'|'C'|'D') và isError = false.",
-  "   - Nếu thí sinh bỏ trống không làm: selectedAnswer = null, isError = false.",
-  "   - Nếu thí sinh khoanh/chọn từ 2 đáp án trở lên mà không gạch bỏ, hoặc viết đè/tẩy xóa không thể phân biệt chữ nào: selectedAnswer = null, isError = true.",
-  "5. Tra đáp án đúng theo examCode trong JSON đề thi để điền correctAnswer và isCorrect (chỉ true khi isError = false và selectedAnswer trùng khớp correctAnswer)."
+  "4. Chuỗi answersCompact liệt kê đủ từ câu 1 đến questionCount theo mẫu '1:A,2:B,3:-,4:X,...':",
+  "   - 'A', 'B', 'C', hoặc 'D': thí sinh chọn rõ 1 đáp án (kể cả đã gạch chéo/tẩy bỏ rõ đáp án cũ và chọn lại 1 đáp án mới).",
+  "   - '-': thí sinh bỏ trống không làm.",
+  "   - 'X': thí sinh khoanh/chọn từ 2 đáp án trở lên mà không gạch bỏ, hoặc viết đè/tẩy xóa không thể phân biệt chữ nào."
 ].join("\n");
+
+export function computeGroqMaxTokens(questionCount) {
+  // Đề 5 câu -> 160 | Đề 50 câu -> 420 | Đề 100 câu -> 720 (luôn nằm gọn dưới trần 1000 OTPM của Groq Free Tier)
+  const count = Number.isInteger(questionCount) && questionCount > 0 ? questionCount : 20;
+  return Math.min(920, Math.max(160, count * 6 + 120));
+}
 
 let cachedApiKey = null;
 let cachedGroqApiKey = null;
@@ -221,7 +190,39 @@ export function validateRequestPayload(body) {
   };
 }
 
-export function normalizeGeminiResult(raw, questionCount, { forceFreeform = false } = {}) {
+export function parseCompactAnswers(compactText, questionCount) {
+  const byQuestion = new Map();
+  if (typeof compactText === "string" && compactText.trim().length > 0) {
+    const tokenRegex = /(?:^|[\s,;])(\d{1,3})\s*[:=.]\s*([A-Za-z0-9\-]{1,4})(?=$|[\s,;])/g;
+    let match;
+    while ((match = tokenRegex.exec(compactText)) !== null) {
+      const qNum = Number(match[1]);
+      if (!Number.isInteger(qNum) || qNum < 1 || qNum > questionCount) continue;
+
+      const rawVal = match[2].trim().toUpperCase();
+      let parsed;
+      if (rawVal === "-") {
+        parsed = { selectedAnswer: null, isError: false };
+      } else if (VALID_CHOICES.has(rawVal)) {
+        parsed = { selectedAnswer: rawVal, isError: false };
+      } else {
+        // 'X' hoặc chuỗi lạ/nhiều chữ cái (VD: 'AB') -> lỗi khoanh đúp/không đọc được
+        parsed = { selectedAnswer: null, isError: true };
+      }
+
+      const prev = byQuestion.get(qNum);
+      if (!prev) {
+        byQuestion.set(qNum, parsed);
+      } else if (prev.selectedAnswer !== parsed.selectedAnswer || prev.isError !== parsed.isError) {
+        // AI trả trùng 2 giá trị mâu thuẫn cho cùng 1 câu -> đánh dấu lỗi
+        byQuestion.set(qNum, { selectedAnswer: null, isError: true });
+      }
+    }
+  }
+  return byQuestion;
+}
+
+export function normalizeGeminiResult(raw, questionCount, { forceFreeform = false, exam = null } = {}) {
   const sbd = cleanNullableString(raw?.sbd);
   const studentName = cleanNullableString(raw?.studentName);
   const examCode = cleanNullableString(raw?.examCode);
@@ -260,28 +261,61 @@ export function normalizeGeminiResult(raw, questionCount, { forceFreeform = fals
     })
     .filter(Boolean);
 
-  const rawAnswers = Array.isArray(raw?.answers) ? raw.answers : [];
+  const matchedKeyAnswers =
+    exam && Array.isArray(exam.codes) && examCode
+      ? exam.codes.find((c) => c.code === examCode)?.answers || null
+      : null;
 
-  const answers = rawAnswers
-    .filter((item) => Number.isInteger(Number(item?.questionNumber)))
-    .map((item) => {
-      const questionNumber = Number(item.questionNumber);
-      const candidate = cleanNullableString(item?.selectedAnswer)?.toUpperCase() ?? null;
-      const isInvalidChoice = candidate !== null && !VALID_CHOICES.has(candidate);
-      const isError = Boolean(item?.isError) || isInvalidChoice;
-      const selectedAnswer = isError ? null : candidate;
-      const correctAnswer = cleanNullableString(item?.correctAnswer)?.toUpperCase() ?? null;
-      const isCorrect = !isError && selectedAnswer !== null && selectedAnswer === correctAnswer;
+  let answers;
+  if (typeof raw?.answersCompact === "string") {
+    const compactMap = parseCompactAnswers(raw.answersCompact, questionCount);
+    answers = [];
+    for (let q = 1; q <= questionCount; q += 1) {
+      const entry = compactMap.get(q) || { selectedAnswer: null, isError: false };
+      const correctAnswer = matchedKeyAnswers
+        ? cleanNullableString(matchedKeyAnswers[String(q)])?.toUpperCase() ?? null
+        : null;
+      const isCorrect =
+        !entry.isError &&
+        entry.selectedAnswer !== null &&
+        correctAnswer !== null &&
+        entry.selectedAnswer === correctAnswer;
 
-      return {
-        questionNumber,
-        selectedAnswer,
+      answers.push({
+        questionNumber: q,
+        selectedAnswer: entry.selectedAnswer,
         correctAnswer,
         isCorrect,
-        isError
-      };
-    })
-    .filter((item) => item.questionNumber >= 1 && item.questionNumber <= questionCount);
+        isError: entry.isError
+      });
+    }
+  } else {
+    const rawAnswers = Array.isArray(raw?.answers) ? raw.answers : [];
+    answers = rawAnswers
+      .filter((item) => Number.isInteger(Number(item?.questionNumber)))
+      .map((item) => {
+        const questionNumber = Number(item.questionNumber);
+        const candidate = cleanNullableString(item?.selectedAnswer)?.toUpperCase() ?? null;
+        const isInvalidChoice = candidate !== null && !VALID_CHOICES.has(candidate);
+        const isError = Boolean(item?.isError) || isInvalidChoice;
+        const selectedAnswer = isError ? null : candidate;
+        const keyFromExam = matchedKeyAnswers
+          ? cleanNullableString(matchedKeyAnswers[String(questionNumber)])?.toUpperCase() ?? null
+          : null;
+        const correctAnswer = keyFromExam ?? (cleanNullableString(item?.correctAnswer)?.toUpperCase() ?? null);
+        const isCorrect =
+          !isError && selectedAnswer !== null && correctAnswer !== null && selectedAnswer === correctAnswer;
+
+        return {
+          questionNumber,
+          selectedAnswer,
+          correctAnswer,
+          isCorrect,
+          isError
+        };
+      })
+      .filter((item) => item.questionNumber >= 1 && item.questionNumber <= questionCount);
+  }
 
   return { sbd, studentName, examCode, sheetStyle, answerBlocks, answers };
 }
@@ -351,11 +385,10 @@ async function resolveGroqApiKey({ ssmClient, env }) {
 
 function buildUserPrompt(exam) {
   return [
-    "Hãy quét ảnh bài làm của thí sinh và chấm theo JSON đáp án đúng dưới đây.",
-    `Tổng số câu cần chấm: ${exam.questionCount} (từ câu 1 đến câu ${exam.questionCount}).`,
-    `Danh sách mã đề hợp lệ: ${exam.codes.map((c) => c.code).join(", ")}.`,
-    "JSON đề thi và đáp án đúng:",
-    JSON.stringify(exam)
+    "Hãy đọc ảnh bài làm của thí sinh và trả về JSON theo đúng schema.",
+    `Tổng số câu cần đọc: ${exam.questionCount} (từ câu 1 đến câu ${exam.questionCount}).`,
+    `Danh sách mã đề hợp lệ (chỉ dùng để đọc chính xác examCode trên giấy, không tự bịa nếu trên giấy thiếu): ${exam.codes.map((c) => c.code).join(", ")}.`,
+    `Định dạng chuỗi answersCompact bắt buộc: '1:A,2:B,3:-,4:X,...,${exam.questionCount}:D' (A/B/C/D = chọn 1 đáp án, - = bỏ trống, X = chọn >=2 đáp án hoặc tẩy xóa không đọc được).`
   ].join("\n");
 }
 
@@ -440,11 +473,13 @@ async function invokeGroqModel({ model, apiKey, exam, cleanBase64, mimeType, fet
   const userPrompt = buildUserPrompt(exam);
   const dataUrl = `data:${mimeType};base64,${cleanBase64}`;
 
+  const maxOutputTokens = computeGroqMaxTokens(exam.questionCount);
+
   const sendWithFormat = async (responseFormat, { disableReasoning = true } = {}) => {
     const requestPayload = {
       model,
       temperature: 0,
-      max_completion_tokens: 4096,
+      max_completion_tokens: maxOutputTokens,
       messages: [
         { role: "system", content: GROQ_SYSTEM_PROMPT },
         {
@@ -677,7 +712,10 @@ export function createAiGradeHandler({ ssmClient = null, fetchImpl = fetch, env 
         throw lastError || new Error("Không nhận được kết quả từ cả Gemini lẫn Groq Vision.");
       }
 
-      const normalized = normalizeGeminiResult(rawResultJson, exam.questionCount, { forceFreeform: usedGroq });
+      const normalized = normalizeGeminiResult(rawResultJson, exam.questionCount, {
+        forceFreeform: usedGroq,
+        exam
+      });
       return jsonResponse(200, {
         modelUsed,
         ...normalized

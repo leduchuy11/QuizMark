@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 
 // Để test chạy độc lập bằng Node.js mà không bắt buộc cài @aws-sdk/client-ssm trước,
 // ta import trực tiếp aiGrade.mjs sau khi kiểm tra hoặc truyền mock ssmClient + fetchImpl.
-const { createAiGradeHandler, validateRequestPayload, normalizeGeminiResult, resetCachedApiKeyForTest } = await import("../src/aiGrade.mjs");
+const {
+  createAiGradeHandler,
+  validateRequestPayload,
+  normalizeGeminiResult,
+  computeGroqMaxTokens,
+  resetCachedApiKeyForTest
+} = await import("../src/aiGrade.mjs");
 
 const sampleExam = {
   name: "Kiểm tra 15p",
@@ -249,6 +255,10 @@ test("createAiGradeHandler trượt sang Groq Vision (qwen/qwen3.8-27b) khi cả
       const reqBody = JSON.parse(init.body);
       calledTargets.push(`groq:${reqBody.model}`);
       assert.equal(reqBody.reasoning_effort, "none");
+      assert.equal(reqBody.max_completion_tokens, computeGroqMaxTokens(sampleExam.questionCount));
+      // Xác nhận prompt KHÔNG gửi bảng đáp án đúng lên cho AI
+      const userText = reqBody.messages[1].content[0].text;
+      assert.equal(userText.includes('"answers"'), false);
 
       return new Response(
         JSON.stringify({
@@ -261,11 +271,7 @@ test("createAiGradeHandler trượt sang Groq Vision (qwen/qwen3.8-27b) khi cả
                   examCode: "101",
                   sheetStyle: "bubble_grid", // phải bị ép về freeform_text khi đến từ Groq
                   answerBlocks: [{ startQuestion: 1, endQuestion: 3, box2d: [100, 100, 500, 500] }],
-                  answers: [
-                    { questionNumber: 1, selectedAnswer: "A", correctAnswer: "A", isCorrect: true, isError: false },
-                    { questionNumber: 2, selectedAnswer: "C", correctAnswer: "C", isCorrect: true, isError: false },
-                    { questionNumber: 3, selectedAnswer: null, correctAnswer: "D", isCorrect: false, isError: false }
-                  ]
+                  answersCompact: "1:A,2:C,3:-"
                 })
               }
             }
@@ -310,6 +316,87 @@ test("createAiGradeHandler trượt sang Groq Vision (qwen/qwen3.8-27b) khi cả
   assert.equal(payload.sheetStyle, "freeform_text");
   assert.deepEqual(payload.answerBlocks, []);
   assert.equal(payload.examCode, "101");
+  assert.equal(payload.answers.length, 3);
+  assert.deepEqual(payload.answers[0], {
+    questionNumber: 1,
+    selectedAnswer: "A",
+    correctAnswer: "A",
+    isCorrect: true,
+    isError: false
+  });
+  assert.deepEqual(payload.answers[2], {
+    questionNumber: 3,
+    selectedAnswer: null,
+    correctAnswer: "D",
+    isCorrect: false,
+    isError: false
+  });
+});
+
+test("computeGroqMaxTokens luôn giữ dưới trần 1000 OTPM cho cả đề 5, 50 và 100 câu", () => {
+  assert.equal(computeGroqMaxTokens(5), 160);
+  assert.equal(computeGroqMaxTokens(50), 420);
+  assert.equal(computeGroqMaxTokens(100), 720);
+  assert.ok(computeGroqMaxTokens(100) < 1000);
+});
+
+test("normalizeGeminiResult giải nén đủ đề 100 câu từ answersCompact và tự đối chiếu đáp án gốc trên Lambda", () => {
+  const letters = ["A", "B", "C", "D"];
+  const masterAnswers = {};
+  const compactTokens = [];
+
+  for (let q = 1; q <= 100; q += 1) {
+    const key = letters[(q - 1) % 4];
+    masterAnswers[String(q)] = key;
+    if (q === 50) {
+      compactTokens.push("50:-"); // bỏ trống
+    } else if (q === 75) {
+      compactTokens.push("75:X"); // lỗi khoanh đúp
+    } else if (q === 80) {
+      compactTokens.push("80:A,80:C"); // trùng số câu mâu thuẫn -> lỗi
+    } else if (q === 99) {
+      // Cố tình bỏ sót câu 99 trong chuỗi -> phải tự bù thành bỏ trống
+    } else if (q === 100) {
+      compactTokens.push("100:a"); // chữ thường & sai đáp án (đáp án đúng là D)
+    } else {
+      compactTokens.push(`${q}:${key}`);
+    }
+  }
+
+  const exam100 = {
+    name: "Thi thử 100 câu",
+    questionCount: 100,
+    codes: [{ code: "202", answers: masterAnswers }]
+  };
+
+  const result = normalizeGeminiResult(
+    {
+      sbd: "00999",
+      studentName: "Trần Minh",
+      examCode: "202",
+      sheetStyle: "freeform_text",
+      answerBlocks: [],
+      answersCompact: compactTokens.join(",")
+    },
+    100,
+    { exam: exam100 }
+  );
+
+  assert.equal(result.answers.length, 100);
+  assert.equal(result.answers[0].isCorrect, true);
+  assert.equal(result.answers[49].selectedAnswer, null); // câu 50 trống
+  assert.equal(result.answers[49].isError, false);
+  assert.equal(result.answers[74].isError, true); // câu 75 lỗi X
+  assert.equal(result.answers[74].selectedAnswer, null);
+  assert.equal(result.answers[79].isError, true); // câu 80 mâu thuẫn
+  assert.equal(result.answers[98].selectedAnswer, null); // câu 99 thiếu -> tự bù trống
+  assert.equal(result.answers[98].isError, false);
+  assert.equal(result.answers[99].selectedAnswer, "A"); // câu 100 chọn A, đáp án đúng D -> sai
+  assert.equal(result.answers[99].correctAnswer, "D");
+  assert.equal(result.answers[99].isCorrect, false);
+
+  const correctCount = result.answers.filter((a) => a.isCorrect).length;
+  assert.equal(correctCount, 95);
 });
 
 test("createAiGradeHandler không crash khi chưa tạo GROQ_API_KEY trên SSM mà trả lỗi 503 của Gemini", async () => {
