@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.quizmark.R
+import com.example.quizmark.data.model.AI_TEMPLATE_ID
+import com.example.quizmark.data.model.isValidExamCodeForTemplate
 import com.example.quizmark.ui.main.exam.ExamViewModel
 import com.example.quizmark.util.IncompleteAnswerKeyException
 import com.example.quizmark.ui.main.exam.addExam.CustomToastUI
@@ -116,8 +118,12 @@ fun EditExamScreen(
             examCodes.isEmpty() || examCodes.any { it.isBlank() } -> R.string.error_fill_all_codes
             examCodes.toSet().size != examCodes.size -> R.string.error_duplicate_exam_codes
             templateId == 6 && (customQuestionCountStr.toIntOrNull() ?: 0) !in 1..100 -> R.string.error_invalid_question_count
-            examCodes.any { it.length != if (templateId == 1) 4 else 3 } ->
-                if (templateId == 1) R.string.error_exam_code_length_4 else R.string.error_exam_code_length_3
+            examCodes.any { !isValidExamCodeForTemplate(templateId, it) } ->
+                when (templateId) {
+                    1 -> R.string.error_exam_code_length_4
+                    AI_TEMPLATE_ID -> R.string.error_exam_code_length_ai
+                    else -> R.string.error_exam_code_length_3
+                }
             else -> null
         }
         if (error != null) {

@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.quizmark.R
+import com.example.quizmark.data.model.AI_TEMPLATE_ID
+import com.example.quizmark.data.model.isValidExamCodeForTemplate
 import com.example.quizmark.ui.main.exam.templateDownload.OmrTemplate
 import com.example.quizmark.ui.theme.BackgroundScreen
 import com.example.quizmark.ui.theme.ColorText
@@ -148,14 +150,14 @@ fun CreateExamScreen(
                                 }
                             }
 
-                            val requiredLength = if (selectedTemplate!!.id == 1) 4 else 3
-                            val hasInvalidLength = examCodes.any { it.trim().length != requiredLength }
+                            val tplId = selectedTemplate!!.id
+                            val hasInvalidLength = examCodes.any { !isValidExamCodeForTemplate(tplId, it) }
 
                             if (hasInvalidLength) {
-                                toastMessage = if (requiredLength == 4) {
-                                    context.getString(R.string.error_exam_code_length_4)
-                                } else {
-                                    context.getString(R.string.error_exam_code_length_3)
+                                toastMessage = when (tplId) {
+                                    1 -> context.getString(R.string.error_exam_code_length_4)
+                                    AI_TEMPLATE_ID -> context.getString(R.string.error_exam_code_length_ai)
+                                    else -> context.getString(R.string.error_exam_code_length_3)
                                 }
                                 toastType = ToastType.WARNING
                                 return@Button

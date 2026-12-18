@@ -16,6 +16,22 @@ const val AI_SHEET_STYLE_FREEFORM = "freeform_text"
 fun isSupportedGradingTemplate(templateId: Int): Boolean =
     ExamProcessorFactory.supports(templateId) || templateId == AI_TEMPLATE_ID
 
+/**
+ * Kiểm tra độ dài mã đề theo loại phiếu:
+ * - Mẫu 1 (THPT 2025): đúng 4 chữ số
+ * - Mẫu 2..5 (cố định): đúng 3 chữ số
+ * - Mẫu 6 (Phiếu khác - AI): linh hoạt 1..6 chữ số (vd: 01, 102, 0001, 123456)
+ */
+fun isValidExamCodeForTemplate(templateId: Int, rawCode: String): Boolean {
+    val trimmed = rawCode.trim()
+    if (trimmed.isEmpty() || !trimmed.all { it.isDigit() }) return false
+    return when (templateId) {
+        1 -> trimmed.length == 4
+        AI_TEMPLATE_ID -> trimmed.length in 1..6
+        else -> trimmed.length == 3
+    }
+}
+
 data class AiGradeRequest(
     val exam: AiExamPayload,
     val imageBase64: String,

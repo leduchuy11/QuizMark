@@ -112,6 +112,7 @@
     <string name="error_fill_all_codes">Please enter all exam codes!</string>
     <string name="error_exam_code_length_4">The 2025 THPT answer sheet requires the exam code to be exactly 4 digits!</string>
     <string name="error_exam_code_length_3">This answer sheet type requires the exam code to be exactly 3 digits!</string>
+    <string name="error_exam_code_length_ai">AI grading sheets require the exam code to be 1 to 6 digits!</string>
     <string name="exam_code_prefix">Exam Code %1$d</string>
     <string name="input_exam_code_hint">Enter code...</string>
     <string name="error_duplicate_exam_codes">Exam codes cannot be duplicated!</string>

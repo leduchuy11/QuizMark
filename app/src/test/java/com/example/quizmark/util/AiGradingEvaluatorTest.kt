@@ -11,6 +11,7 @@ import com.example.quizmark.data.model.ExamModel
 import com.example.quizmark.data.model.RosterModel
 import com.example.quizmark.data.model.StudentModel
 import com.example.quizmark.data.model.isSupportedGradingTemplate
+import com.example.quizmark.data.model.isValidExamCodeForTemplate
 import com.example.quizmark.ui.main.scan.camera.AnswerStatus
 import com.example.quizmark.util.scanner.BubbleState
 import com.example.quizmark.util.scanner.ExamProcessorFactory
@@ -241,6 +242,29 @@ class AiGradingEvaluatorTest {
         assertFalse(ExamProcessorFactory.supports(AI_TEMPLATE_ID))
         assertFalse(isSupportedGradingTemplate(0))
         assertFalse(isSupportedGradingTemplate(7))
+    }
+
+    @Test
+    fun examCodeLengthValidationMatchesTemplateRules() {
+        // Mẫu 6 (AI): linh hoạt 1..6 chữ số
+        assertTrue(isValidExamCodeForTemplate(AI_TEMPLATE_ID, "1"))
+        assertTrue(isValidExamCodeForTemplate(AI_TEMPLATE_ID, "01"))
+        assertTrue(isValidExamCodeForTemplate(AI_TEMPLATE_ID, "102"))
+        assertTrue(isValidExamCodeForTemplate(AI_TEMPLATE_ID, "0001"))
+        assertTrue(isValidExamCodeForTemplate(AI_TEMPLATE_ID, "123456"))
+        assertFalse(isValidExamCodeForTemplate(AI_TEMPLATE_ID, ""))
+        assertFalse(isValidExamCodeForTemplate(AI_TEMPLATE_ID, "1234567"))
+        assertFalse(isValidExamCodeForTemplate(AI_TEMPLATE_ID, "10A"))
+
+        // Mẫu 1 (THPT): đúng 4 chữ số
+        assertTrue(isValidExamCodeForTemplate(1, "0001"))
+        assertFalse(isValidExamCodeForTemplate(1, "102"))
+
+        // Mẫu 2..5: đúng 3 chữ số
+        for (tpl in 2..5) {
+            assertTrue(isValidExamCodeForTemplate(tpl, "102"))
+            assertFalse(isValidExamCodeForTemplate(tpl, "0001"))
+        }
     }
 
     @Test
