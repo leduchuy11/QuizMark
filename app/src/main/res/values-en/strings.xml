@@ -453,13 +453,16 @@
     <string name="debug_dataset_help">How to use: turn on the switch → scan template 1–6 sheets (including AI bubble sheets) → \"Export data\" → choose Google Drive and save to the quizmark-ml/data folder.</string>
     <string name="scan_template_unsupported">This sheet template is not supported. Please choose template 1–6.</string>
     <string name="ai_grading_loading">AI is reading and grading...</string>
-    <string name="ai_grading_loading_sub">Please wait a moment (about 3–8 seconds)</string>
+    <string name="ai_grading_loading_sub">Processing locally on device (offline)...</string>
     <string name="ai_capture_decode_error">Could not decode captured photo. Please try again!</string>
     <string name="scan_cannot_grade">Unable to grade</string>
     <string name="scan_retry">Scan again</string>
     <string name="scan_no_answer_keys">This exam has no answer keys. Add answers before grading.</string>
     <string name="scan_code_unreadable">The exam code could not be read. Saved codes: %1$s. Check the marked code and scan again.</string>
     <string name="scan_code_mismatch">The sheet has exam code %1$s, but the saved answer keys use %2$s. Choose the correct exam or edit its code in Exams, then scan again.</string>
+    <string name="scan_sbd_unreadable">Student ID (SBD) could not be detected on the sheet. Every exam sheet must include a valid Student ID.</string>
+    <string name="scan_sbd_incomplete">Student ID (SBD) bubble grid has unfilled column(s). Please check the Student ID bubbles and scan again.</string>
+    <string name="scan_sbd_duplicate">Student ID (SBD) bubble grid has a column with multiple marks. Please check the sheet and scan again.</string>
     <string name="scan_exam_unavailable">Exam data could not be found. Connect to the internet to sync and try again.</string>
     <string name="scan_image_error">Image %1$d: %2$s</string>
     <string name="dialog_update_exam_title">Confirm update</string>

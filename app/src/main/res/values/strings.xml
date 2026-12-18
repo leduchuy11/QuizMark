@@ -451,13 +451,16 @@
     <string name="debug_dataset_help">Cách dùng: bật công tắc → quét phiếu mẫu 1–6 (kể cả phiếu ô tròn AI) → \"Xuất dữ liệu\" → chọn Google Drive, lưu vào thư mục quizmark-ml/data.</string>
     <string name="scan_template_unsupported">Mẫu phiếu này chưa được hỗ trợ. Vui lòng chọn mẫu 1–6.</string>
     <string name="ai_grading_loading">AI đang đọc và chấm bài...</string>
-    <string name="ai_grading_loading_sub">Vui lòng đợi trong giây lát (khoảng 3–8 giây)</string>
+    <string name="ai_grading_loading_sub">Đang xử lý trực tiếp trên máy (offline)...</string>
     <string name="ai_capture_decode_error">Không thể đọc ảnh vừa chụp. Vui lòng chụp lại!</string>
     <string name="scan_cannot_grade">Chưa thể chấm bài</string>
     <string name="scan_retry">Quét lại</string>
     <string name="scan_no_answer_keys">Đề thi chưa có đáp án. Hãy cập nhật đáp án trước khi chấm.</string>
     <string name="scan_code_unreadable">Không đọc được mã đề trên phiếu. Mã đã lưu: %1$s. Hãy kiểm tra phần tô mã đề và quét lại.</string>
     <string name="scan_code_mismatch">Phiếu có mã đề %1$s, nhưng đáp án đã lưu có mã %2$s. Hãy chọn đúng đề hoặc sửa mã đề trong mục Đề thi rồi quét lại.</string>
+    <string name="scan_sbd_unreadable">Không phát hiện được Số báo danh (SBD) trên phiếu. Mỗi tờ phiếu bắt buộc phải tô hoặc ghi rõ SBD.</string>
+    <string name="scan_sbd_incomplete">Số báo danh (SBD) trên phiếu chưa tô đủ tất cả các cột. Vui lòng kiểm tra phần tô SBD và quét lại.</string>
+    <string name="scan_sbd_duplicate">Số báo danh (SBD) trên phiếu bị tô đúp từ 2 ô trở lên trên cùng một cột. Vui lòng kiểm tra lại.</string>
     <string name="scan_exam_unavailable">Không tìm thấy dữ liệu đề thi. Hãy kết nối mạng để đồng bộ rồi thử lại.</string>
     <string name="scan_image_error">Ảnh %1$d: %2$s</string>
     <string name="dialog_update_exam_title">Xác nhận cập nhật</string>

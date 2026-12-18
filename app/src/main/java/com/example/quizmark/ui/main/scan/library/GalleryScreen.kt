@@ -64,7 +64,7 @@ fun GalleryScreen(
     var showExamDetail by remember { mutableStateOf(false) }
 
     // 1. Trình chọn nhiều ảnh
-    // Mẫu chuẩn (1..5): tối đa 50 ảnh; Mẫu AI (6): tối đa 10 ảnh để tránh timeout & rate-limit
+    // Mẫu chuẩn (1..5) và Mẫu 6 AI offline đều hỗ trợ chọn tối đa 50 ảnh/lần
     val maxPickerItems = if (templateId == AI_TEMPLATE_ID) AI_GALLERY_MAX_ITEMS else 50
     val multiplePhotoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxPickerItems)

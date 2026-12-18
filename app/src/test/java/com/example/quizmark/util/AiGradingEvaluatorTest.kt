@@ -109,6 +109,7 @@ class AiGradingEvaluatorTest {
     @Test
     fun duplicateQuestionEntriesOrInvalidChoiceAreTreatedAsError() {
         val response = AiGradeResponse(
+            sbd = "011342",
             examCode = "012",
             answers = listOf(
                 AiQuestionEvaluation(questionNumber = 1, selectedAnswer = "A"),
@@ -118,12 +119,72 @@ class AiGradingEvaluatorTest {
         )
 
         val evaluated = AiGradingEvaluator.evaluate(singleCodeExam, response)
+        assertEquals("011342", evaluated.sbd)
         assertEquals("Lỗi", evaluated.detailedQuestions[0].studentAns)
         assertEquals(AnswerStatus.WRONG, evaluated.detailedQuestions[0].status)
         assertEquals("Lỗi", evaluated.detailedQuestions[1].studentAns)
         assertEquals(AnswerStatus.WRONG, evaluated.detailedQuestions[1].status)
         assertEquals(2, evaluated.wrongCount)
         assertEquals(3, evaluated.blankCount)
+    }
+
+    @Test
+    fun missingOrBlankStudentIdThrowsMissingStudentIdException() {
+        for (badSbd in listOf(null, "", "   ", "Trống", "null", "ABC")) {
+            val response = AiGradeResponse(
+                sbd = badSbd,
+                examCode = "012",
+                answers = emptyList()
+            )
+            assertThrows(MissingStudentIdException::class.java) {
+                AiGradingEvaluator.evaluate(singleCodeExam, response)
+            }
+        }
+    }
+
+    @Test
+    fun strictGridValidationRejectsIncompleteOrDuplicateSbdAndCode() {
+        val blankSbdGrid = com.example.quizmark.util.scanner.OfflineDigitGridResult(
+            digits = null,
+            hasBlankColumn = true,
+            hasDuplicateColumn = false,
+            columnCount = 6
+        )
+        val errBlank = assertThrows(MissingStudentIdException::class.java) {
+            com.example.quizmark.util.scanner.OfflineAiExamGrader.resolveStrictStudentId(
+                sbdGrid = blankSbdGrid,
+                ocrResult = com.example.quizmark.util.scanner.OfflineHeaderOcrResult(sbd = "999999")
+            )
+        }
+        assertEquals(StudentIdErrorReason.INCOMPLETE_GRID, errBlank.reason)
+
+        val dupSbdGrid = com.example.quizmark.util.scanner.OfflineDigitGridResult(
+            digits = null,
+            hasBlankColumn = false,
+            hasDuplicateColumn = true,
+            columnCount = 6
+        )
+        val errDup = assertThrows(MissingStudentIdException::class.java) {
+            com.example.quizmark.util.scanner.OfflineAiExamGrader.resolveStrictStudentId(
+                sbdGrid = dupSbdGrid,
+                ocrResult = null
+            )
+        }
+        assertEquals(StudentIdErrorReason.DUPLICATE_MARK_IN_COLUMN, errDup.reason)
+
+        val blankCodeGrid = com.example.quizmark.util.scanner.OfflineDigitGridResult(
+            digits = null,
+            hasBlankColumn = true,
+            hasDuplicateColumn = false,
+            columnCount = 3
+        )
+        assertThrows(AnswerKeyMismatchException::class.java) {
+            com.example.quizmark.util.scanner.OfflineAiExamGrader.resolveStrictExamCode(
+                examCodeGrid = blankCodeGrid,
+                ocrResult = com.example.quizmark.util.scanner.OfflineHeaderOcrResult(examCode = "012"),
+                availableCodes = listOf("012")
+            )
+        }
     }
 
     @Test

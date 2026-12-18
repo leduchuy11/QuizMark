@@ -25,10 +25,10 @@ data class AiEvaluatedSheet(
 )
 
 /**
- * Bộ chấm đối chiếu chéo (Hybrid Verification) ở phía Kotlin:
+ * Bộ chấm đối chiếu chéo (Hybrid Verification) ở phía Kotlin cho Mẫu 6:
  * - Bắt buộc khớp Mã đề bằng requireAnswerKey (thiếu hoặc lệch mã sẽ ném AnswerKeyMismatchException).
- * - Khi là phiếu ô tròn và có kết quả cắt ô từ model ONNX riêng (onnxOverrides), ưu tiên đáp án từ ONNX;
- *   những dòng không tách được 4 ô tròn hoặc là đề chữ khoanh bút bi sẽ dùng đáp án từ Gemini.
+ * - Bắt buộc có Số báo danh hợp lệ bằng requireStudentId (thiếu SBD sẽ ném MissingStudentIdException).
+ * - Ưu tiên kết quả tách ô 3 lớp (EMPTY / FILLED / ERASED) từ mô hình offline (onnxOverrides).
  * - Tự đối chiếu từng câu 1..questionCount với bộ đáp án gốc trong ExamModel để tính điểm chính xác 100%.
  */
 object AiGradingEvaluator {
@@ -45,7 +45,7 @@ object AiGradingEvaluator {
         val matchedCodeModel = requireAnswerKey(normalizedExamCode, exam.codes) { it.code }
         val correctAnswersMap = matchedCodeModel.answers
 
-        val cleanSbd = cleanNullableField(response.sbd) ?: "Trống"
+        val cleanSbd = requireStudentId(cleanNullableField(response.sbd))
         val handwrittenName = cleanNullableField(response.studentName)
 
         var finalStudentName = "Ẩn danh"

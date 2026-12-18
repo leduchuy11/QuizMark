@@ -22,14 +22,17 @@ const GROQ_RESPONSE_SCHEMA = {
 };
 
 const GROQ_SYSTEM_PROMPT = [
-  "Bạn là hệ thống đọc bài thi trắc nghiệm chính xác cao của ứng dụng QuizMark.",
-  "Nhiệm vụ: Đọc ảnh chụp bài làm 1 mặt giấy của thí sinh (khoanh tròn A/B/C/D, tô ô tròn, hoặc viết tay 1A, 2B...) và trả về DUY NHẤT một JSON object khớp cấu trúc { sbd, studentName, examCode, answersCompact }.",
+  "Bạn là hệ thống đọc phiếu trắc nghiệm chính xác cao của ứng dụng QuizMark.",
+  "Nhiệm vụ: Đọc ảnh chụp bài làm 1 mặt giấy của thí sinh (phiếu tô ô tròn, tờ đề khoanh tròn A/B/C/D, hoặc viết tay 1A, 2B...) và trả về DUY NHẤT một JSON object khớp cấu trúc { sbd, studentName, examCode, answersCompact }.",
   "Quy tắc bắt buộc:",
-  "1. Đọc chính xác Mã đề (examCode), Số báo danh/Mã HS (sbd) và Họ tên (studentName). Tuyệt đối KHÔNG bịa Mã đề nếu không thấy trên giấy (trả null). Giữ nguyên số 0 ở đầu (VD: '012').",
+  "1. Đọc chính xác Mã đề (examCode), Số báo danh/Mã HS (sbd) và Họ tên (studentName). Giữ nguyên số 0 ở đầu (VD: '012').",
+  "   - Nếu các ô vuông viết số ở trên mục MÃ ĐỀ hoặc SỐ BÁO DANH ĐỂ TRỐNG nhưng bên dưới có lưới các cột bóng tròn đánh số dọc 0..9, BẮT BUỘC đọc từ trái sang phải từng cột xem bóng tròn số mấy được tô chì để ghép thành chuỗi chữ số.",
+  "   - Tuyệt đối KHÔNG tự bịa Mã đề nếu cả ô viết tay lẫn lưới ô tô 0..9 đều trống (trả null).",
   "2. Chuỗi answersCompact viết liền ngắn gọn đủ từ câu 1 đến questionCount theo mẫu '1:A,2:B,3:-,4:X,...':",
-  "   - 'A', 'B', 'C', hoặc 'D': thí sinh chọn rõ 1 đáp án (kể cả đã gạch bỏ đáp án cũ và chọn lại 1 đáp án mới).",
-  "   - '-': thí sinh bỏ trống không làm.",
-  "   - 'X': thí sinh khoanh/tô từ 2 đáp án trở lên mà không gạch bỏ, hoặc tẩy xóa nhòe không phân biệt được."
+  "   - Đọc cẩn thận từng hàng câu hỏi (kể cả nét tô bút chì nhạt); KHÔNG được lặp máy móc cùng một chữ cái cho nhiều câu.",
+  "   - 'A', 'B', 'C', hoặc 'D': thí sinh chọn rõ 1 đáp án. Nếu trong 1 câu có 1 ô tô đen đặc và 1 ô khác chỉ có nét gạch chéo chữ X hoặc vết tẩy mờ màu xám nhạt -> BỎ QUA ô gạch/tẩy đó, ghi nhận chữ cái của ô tô đen đặc.",
+  "   - '-': thí sinh bỏ trống không tô/khoanh ô nào.",
+  "   - 'X': CHỈ dùng khi có TỪ 2 Ô TRỞ LÊN đều được tô đậm / khoanh giống nhau mà không gạch bỏ, hoặc tẩy xóa nhòe không phân biệt được."
 ].join("\n");
 
 const GRADE_RESPONSE_SCHEMA = {
@@ -88,15 +91,16 @@ const SYSTEM_PROMPT = [
   "Bạn là hệ thống đọc bài thi trắc nghiệm chính xác cao của ứng dụng QuizMark.",
   "Nhiệm vụ: Đọc ảnh chụp bài làm 1 mặt giấy của thí sinh (có thể là phiếu tô ô tròn tự thiết kế, tờ đề in khoanh tròn, hoặc viết tay dạng 1A, 2B...).",
   "Quy tắc bắt buộc:",
-  "1. Đọc chính xác Mã đề (examCode), Số báo danh/Mã HS (sbd) và Họ tên (studentName). Tuyệt đối KHÔNG tự bịa Mã đề nếu trên giấy không ghi hoặc không đọc được (trả về null).",
-  "2. Giữ nguyên các chữ số 0 đứng đầu của sbd và examCode (ví dụ '012').",
-  "3. Phân loại sheetStyle:",
+  "1. Đọc chính xác Mã đề (examCode), Số báo danh/Mã HS (sbd) và Họ tên (studentName). Giữ nguyên các chữ số 0 đứng đầu (ví dụ '012').",
+  "   - Nếu các ô vuông viết số phía trên mục MÃ ĐỀ / SỐ BÁO DANH để trống nhưng bên dưới có lưới các cột bóng tròn dọc 0..9, BẮT BUỘC đọc từng cột từ trái sang phải xem số nào được tô chì để ghép thành chuỗi chữ số.",
+  "   - Tuyệt đối KHÔNG tự bịa Mã đề nếu cả ô viết tay lẫn lưới ô tô 0..9 đều trống (trả về null).",
+  "2. Phân loại sheetStyle:",
   "   - Trả 'bubble_grid' CHỈ khi trên giấy có bảng lưới các ô tròn/bầu dục A, B, C, D xếp thẳng hàng thẳng cột để thí sinh tô kín bên trong. Khi đó, trả về answerBlocks gồm các khối cột dọc liên tiếp (startQuestion..endQuestion) với box2d = [ymin, xmin, ymax, xmax] thang 0..1000 bao khít CHỈ vùng 4 cột bóng tròn A..D (loại bỏ cột số thứ tự câu ở bên trái và dòng tiêu đề ở trên).",
   "   - Trả 'freeform_text' và answerBlocks = [] nếu là tờ đề có nội dung câu hỏi/phương án chữ (thí sinh khoanh vòng bút bi quanh A./B./C./D.) hoặc viết tay tự do.",
-  "4. Chuỗi answersCompact liệt kê đủ từ câu 1 đến questionCount theo mẫu '1:A,2:B,3:-,4:X,...':",
-  "   - 'A', 'B', 'C', hoặc 'D': thí sinh chọn rõ 1 đáp án (kể cả đã gạch chéo/tẩy bỏ rõ đáp án cũ và chọn lại 1 đáp án mới).",
+  "3. Chuỗi answersCompact liệt kê đủ từ câu 1 đến questionCount theo mẫu '1:A,2:B,3:-,4:X,...':",
+  "   - 'A', 'B', 'C', hoặc 'D': thí sinh chọn rõ 1 đáp án. Nếu 1 ô tô đen đặc còn ô khác chỉ có nét gạch chéo chữ X hoặc vết tẩy mờ xám nhạt -> BỎ QUA ô gạch/tẩy đó, chọn ô tô đen đặc.",
   "   - '-': thí sinh bỏ trống không làm.",
-  "   - 'X': thí sinh khoanh/chọn từ 2 đáp án trở lên mà không gạch bỏ, hoặc viết đè/tẩy xóa không thể phân biệt chữ nào."
+  "   - 'X': CHỈ dùng khi có TỪ 2 Ô TRỞ LÊN đều được tô đậm / khoanh giống nhau mà không gạch bỏ, hoặc viết đè/tẩy xóa không thể phân biệt chữ nào."
 ].join("\n");
 
 export function computeGroqMaxTokens(questionCount) {
@@ -387,8 +391,8 @@ function buildUserPrompt(exam) {
   return [
     "Hãy đọc ảnh bài làm của thí sinh và trả về JSON theo đúng schema.",
     `Tổng số câu cần đọc: ${exam.questionCount} (từ câu 1 đến câu ${exam.questionCount}).`,
-    `Danh sách mã đề hợp lệ (chỉ dùng để đọc chính xác examCode trên giấy, không tự bịa nếu trên giấy thiếu): ${exam.codes.map((c) => c.code).join(", ")}.`,
-    `Định dạng chuỗi answersCompact bắt buộc: '1:A,2:B,3:-,4:X,...,${exam.questionCount}:D' (A/B/C/D = chọn 1 đáp án, - = bỏ trống, X = chọn >=2 đáp án hoặc tẩy xóa không đọc được).`
+    `Danh sách mã đề hợp lệ (nếu ô viết số MÃ ĐỀ trống thì phải đọc lưới cột bóng tròn dọc 0..9 bên dưới; không tự bịa nếu đều trống): ${exam.codes.map((c) => c.code).join(", ")}.`,
+    `Định dạng chuỗi answersCompact bắt buộc: '1:A,2:B,3:-,4:X,...,${exam.questionCount}:D' (A/B/C/D = chọn 1 đáp án, bỏ qua ô gạch chéo X/tẩy mờ; - = bỏ trống; X = tô/khoanh >=2 đáp án đậm giống nhau).`
   ].join("\n");
 }
 
@@ -412,50 +416,64 @@ async function invokeGeminiModel({ model, apiKey, exam, cleanBase64, mimeType, f
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const userPrompt = buildUserPrompt(exam);
 
-  const response = await fetchImpl(url, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-goog-api-key": apiKey
-    },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: SYSTEM_PROMPT }]
-      },
-      contents: [
-        {
-          role: "user",
-          parts: [
-            { text: userPrompt },
-            {
-              inlineData: {
-                mimeType,
-                data: cleanBase64
-              }
-            }
-          ]
-        }
-      ],
-      generationConfig: {
-        temperature: 0,
-        responseMimeType: "application/json",
-        responseSchema: GRADE_RESPONSE_SCHEMA
-      }
-    }),
-    signal: AbortSignal.timeout(timeoutMs)
-  });
+  const callOnce = async (disableThinking) => {
+    const generationConfig = {
+      temperature: 0,
+      responseMimeType: "application/json",
+      responseSchema: GRADE_RESPONSE_SCHEMA
+    };
+    if (disableThinking) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
 
-  const rawText = await response.text();
-  if (!response.ok) {
-    const err = new Error(`Gemini API HTTP ${response.status}`);
-    err.status = response.status;
-    err.details = rawText.slice(0, 500);
+    const response = await fetchImpl(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-goog-api-key": apiKey
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: SYSTEM_PROMPT }]
+        },
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { text: userPrompt },
+              {
+                inlineData: {
+                  mimeType,
+                  data: cleanBase64
+                }
+              }
+            ]
+          }
+        ],
+        generationConfig
+      }),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    const rawText = await response.text();
+    return { ok: response.ok, status: response.status, rawText };
+  };
+
+  let res = await callOnce(true);
+  // Nếu model Gemini không hỗ trợ thinkingBudget=0 (HTTP 400) -> thử lại không gửi thinkingConfig
+  if (!res.ok && res.status === 400) {
+    res = await callOnce(false);
+  }
+
+  if (!res.ok) {
+    const err = new Error(`Gemini API HTTP ${res.status}`);
+    err.status = res.status;
+    err.details = res.rawText.slice(0, 500);
     throw err;
   }
 
   let parsedEnvelope;
   try {
-    parsedEnvelope = JSON.parse(rawText);
+    parsedEnvelope = JSON.parse(res.rawText);
   } catch {
     throw new Error("Phản hồi từ Gemini API không phải JSON hợp lệ.");
   }

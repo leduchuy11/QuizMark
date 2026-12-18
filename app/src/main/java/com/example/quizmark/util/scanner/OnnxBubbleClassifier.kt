@@ -12,7 +12,10 @@ import org.opencv.dnn.Dnn
 import org.opencv.dnn.Net
 import org.opencv.imgproc.Imgproc
 
-class OnnxBubbleClassifier private constructor(private val net: Net) : BubbleClassifier {
+class OnnxBubbleClassifier private constructor(
+    private val net: Net,
+    val isV2NormalizedModel: Boolean
+) : BubbleClassifier {
     @Volatile
     var isAvailable: Boolean = true
         private set
@@ -33,6 +36,31 @@ class OnnxBubbleClassifier private constructor(private val net: Net) : BubbleCla
             isAvailable = false
             Log.e(TAG, "Model failed; using the original threshold until app restart", e)
             fallbackState
+        }
+    }
+
+    /**
+     * Trả về xác suất softmax [pEmpty, pFilled, pErased] cho 1 ô đã cắt, hoặc null nếu model lỗi.
+     */
+    @Synchronized
+    fun classifyCellProbs(gray: Mat, cellRect: Rect): FloatArray? {
+        if (!isAvailable) return null
+        return try {
+            val cell = Mat(gray, cellRect)
+            try {
+                val logits = infer(cell)
+                val maxVal = logits.maxOrNull() ?: return null
+                val exps = DoubleArray(3) { kotlin.math.exp((logits[it] - maxVal).toDouble()) }
+                val sum = exps.sum()
+                if (sum <= 0.0 || !sum.isFinite()) null
+                else FloatArray(3) { (exps[it] / sum).toFloat() }
+            } finally {
+                cell.release()
+            }
+        } catch (e: Exception) {
+            isAvailable = false
+            Log.e(TAG, "Model failed during probability inference", e)
+            null
         }
     }
 
@@ -63,27 +91,37 @@ class OnnxBubbleClassifier private constructor(private val net: Net) : BubbleCla
 
     companion object {
         private const val TAG = "BubbleClassifier"
+        const val MODEL_ASSET_V2 = "models/bubble_classifier_v2.onnx"
         const val MODEL_ASSET = "models/bubble_classifier_v1.onnx"
 
-        /** Call only after OpenCVLoader.initDebug() succeeds. Also checks a full forward pass. */
+        /**
+         * Nạp ưu tiên bubble_classifier_v2.onnx (train trên ảnh chuẩn hóa sáng + bút chì nhạt + ô vuông);
+         * nếu chưa có v2 trong assets thì tự động dùng bubble_classifier_v1.onnx.
+         */
         fun load(context: Context): OnnxBubbleClassifier {
-            val bytes = context.assets.open(MODEL_ASSET).use { it.readBytes() }
+            val assetList = runCatching { context.assets.list("models").orEmpty().toSet() }
+                .getOrDefault(emptySet())
+            val useV2 = "bubble_classifier_v2.onnx" in assetList
+            val assetPath = if (useV2) MODEL_ASSET_V2 else MODEL_ASSET
+
+            val bytes = context.assets.open(assetPath).use { it.readBytes() }
             val buffer = MatOfByte(*bytes)
             val net = try {
                 Dnn.readNetFromONNX(buffer)
             } finally {
                 buffer.release()
             }
-            check(!net.empty()) { "Empty bubble model" }
+            check(!net.empty()) { "Empty bubble model: $assetPath" }
             net.setPreferableBackend(Dnn.DNN_BACKEND_OPENCV)
             net.setPreferableTarget(Dnn.DNN_TARGET_CPU)
-            val classifier = OnnxBubbleClassifier(net)
-            val probe = Mat(32, 32, CvType.CV_8UC1, Scalar(255.0))
+            val classifier = OnnxBubbleClassifier(net, isV2NormalizedModel = useV2)
+            val probe = Mat(32, 32, CvType.CV_8UC1, Scalar(245.0))
             try {
                 classifier.infer(probe)
             } finally {
                 probe.release()
             }
+            Log.i(TAG, "Loaded $assetPath (v2Normalized=$useV2)")
             return classifier
         }
     }

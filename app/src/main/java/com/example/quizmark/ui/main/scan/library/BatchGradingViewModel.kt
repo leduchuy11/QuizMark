@@ -9,25 +9,21 @@ import android.provider.MediaStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.quizmark.data.model.AI_GALLERY_MAX_ITEMS
-import com.example.quizmark.data.model.AI_SHEET_STYLE_BUBBLE_GRID
 import com.example.quizmark.data.model.AI_TEMPLATE_ID
 import com.example.quizmark.data.model.FinalGradingResult
 import com.example.quizmark.data.model.ScanResult
 import com.example.quizmark.data.model.ThptExamCodeModel
 import com.example.quizmark.data.model.ThptExamConfig
-import com.example.quizmark.data.remote.AiGradingApiClient
 import com.example.quizmark.data.repository.ExamListRepository
 import com.example.quizmark.data.repository.ExamRepository
 import com.example.quizmark.data.repository.HistoryRepository
 import com.example.quizmark.ui.main.scan.camera.AnswerStatus
 import com.example.quizmark.ui.main.scan.camera.QuestionDetailUI
 import com.example.quizmark.R
-import com.example.quizmark.util.AiGradingEvaluator
 import com.example.quizmark.util.AiResultSheetRenderer
 import com.example.quizmark.util.BitmapExifUtils
-import com.example.quizmark.util.scanner.AiBubbleGridExtractor
-import com.example.quizmark.util.scanner.BubbleClassifierProvider
 import com.example.quizmark.util.scanner.ExamProcessorFactory
+import com.example.quizmark.util.scanner.OfflineAiExamGrader
 import com.example.quizmark.util.OriginalScanStore
 import com.example.quizmark.util.requireAnswerKey
 import com.example.quizmark.util.gradingErrorMessage
@@ -56,7 +52,6 @@ class BatchGradingViewModel @Inject constructor(
     private val examRepository: ExamRepository,
     private val examListRepository: ExamListRepository,
     private val historyRepository: HistoryRepository,
-    private val aiGradingApiClient: AiGradingApiClient,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -107,32 +102,11 @@ class BatchGradingViewModel @Inject constructor(
                         val orientedBitmap = BitmapExifUtils.decodeOrientedBitmapFromUri(context, uri)
                             ?: throw IllegalStateException("Không thể đọc dữ liệu ảnh từ thư viện.")
 
-                        val aiResponse = aiGradingApiClient.gradeExamSheet(exam, orientedBitmap)
-                        val onnxOverrides = if (
-                            aiResponse.sheetStyle == AI_SHEET_STYLE_BUBBLE_GRID &&
-                            !aiResponse.answerBlocks.isNullOrEmpty()
-                        ) {
-                            val onnxClassifier = BubbleClassifierProvider.onnxForAiTemplate()
-                            if (onnxClassifier != null) {
-                                AiBubbleGridExtractor.extract(
-                                    sourceBitmap = orientedBitmap,
-                                    questionCount = exam.questionCount,
-                                    blocks = aiResponse.answerBlocks,
-                                    classifier = onnxClassifier
-                                )
-                            } else {
-                                emptyMap()
-                            }
-                        } else {
-                            emptyMap()
-                        }
-
-                        val evaluated = AiGradingEvaluator.evaluate(
+                        val evaluated = OfflineAiExamGrader.grade(
                             exam = exam,
-                            response = aiResponse,
+                            sourceBitmap = orientedBitmap,
                             roster = roster,
-                            classrooms = classrooms,
-                            onnxOverrides = onnxOverrides
+                            classrooms = classrooms
                         )
 
                         val paintedBitmap = AiResultSheetRenderer.render(orientedBitmap, evaluated)
