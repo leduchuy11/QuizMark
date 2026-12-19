@@ -144,48 +144,71 @@ class AiGradingEvaluatorTest {
     }
 
     @Test
-    fun strictGridValidationRejectsIncompleteOrDuplicateSbdAndCode() {
-        val blankSbdGrid = com.example.quizmark.util.scanner.OfflineDigitGridResult(
+    fun hybridSbdAndExamCodeResolutionEnforcesStrictRules() {
+        // 1. Có lưới tô SBD 0-9 đọc chuẩn -> ưu tiên lưới tô (ghi đè giá trị "000" sai của Groq)
+        val validSbdGrid = com.example.quizmark.util.scanner.HybridDigitGridResult(
+            digits = "011342",
+            hasBlankColumn = false,
+            hasDuplicateColumn = false,
+            columnCount = 6
+        )
+        assertEquals(
+            "011342",
+            com.example.quizmark.util.scanner.HybridAiExamGrader.resolveHybridStudentId(validSbdGrid, "000")
+        )
+
+        // 2. Lưới tô SBD bị bỏ trống cột -> báo lỗi ngay dù API trả về chuỗi khác
+        val blankSbdGrid = com.example.quizmark.util.scanner.HybridDigitGridResult(
             digits = null,
             hasBlankColumn = true,
             hasDuplicateColumn = false,
             columnCount = 6
         )
         val errBlank = assertThrows(MissingStudentIdException::class.java) {
-            com.example.quizmark.util.scanner.OfflineAiExamGrader.resolveStrictStudentId(
-                sbdGrid = blankSbdGrid,
-                ocrResult = com.example.quizmark.util.scanner.OfflineHeaderOcrResult(sbd = "999999")
-            )
+            com.example.quizmark.util.scanner.HybridAiExamGrader.resolveHybridStudentId(blankSbdGrid, "999999")
         }
         assertEquals(StudentIdErrorReason.INCOMPLETE_GRID, errBlank.reason)
 
-        val dupSbdGrid = com.example.quizmark.util.scanner.OfflineDigitGridResult(
+        // 3. Lưới tô SBD có cột tô đúp -> báo lỗi ngay
+        val dupSbdGrid = com.example.quizmark.util.scanner.HybridDigitGridResult(
             digits = null,
             hasBlankColumn = false,
             hasDuplicateColumn = true,
             columnCount = 6
         )
         val errDup = assertThrows(MissingStudentIdException::class.java) {
-            com.example.quizmark.util.scanner.OfflineAiExamGrader.resolveStrictStudentId(
-                sbdGrid = dupSbdGrid,
-                ocrResult = null
-            )
+            com.example.quizmark.util.scanner.HybridAiExamGrader.resolveHybridStudentId(dupSbdGrid, null)
         }
         assertEquals(StudentIdErrorReason.DUPLICATE_MARK_IN_COLUMN, errDup.reason)
 
-        val blankCodeGrid = com.example.quizmark.util.scanner.OfflineDigitGridResult(
-            digits = null,
-            hasBlankColumn = true,
-            hasDuplicateColumn = false,
-            columnCount = 3
+        // 4. Phiếu không có lưới tô 0-9 -> dùng SBD từ API, nhưng nếu API không đọc được -> báo lỗi ngay
+        assertEquals(
+            "202635",
+            com.example.quizmark.util.scanner.HybridAiExamGrader.resolveHybridStudentId(null, "202635")
         )
-        assertThrows(AnswerKeyMismatchException::class.java) {
-            com.example.quizmark.util.scanner.OfflineAiExamGrader.resolveStrictExamCode(
-                examCodeGrid = blankCodeGrid,
-                ocrResult = com.example.quizmark.util.scanner.OfflineHeaderOcrResult(examCode = "012"),
-                availableCodes = listOf("012")
-            )
+        assertThrows(MissingStudentIdException::class.java) {
+            com.example.quizmark.util.scanner.HybridAiExamGrader.resolveHybridStudentId(null, null)
         }
+
+        // 5. Mã đề: ưu tiên lưới tô khi khớp bộ đáp án, fallback API khi không có lưới
+        val validCodeGrid = com.example.quizmark.util.scanner.HybridDigitGridResult(
+            digits = "0001",
+            hasBlankColumn = false,
+            hasDuplicateColumn = false,
+            columnCount = 4
+        )
+        assertEquals(
+            "0001",
+            com.example.quizmark.util.scanner.HybridAiExamGrader.resolveHybridExamCode(
+                validCodeGrid, "999", listOf("0001", "0002")
+            )
+        )
+        assertEquals(
+            "101",
+            com.example.quizmark.util.scanner.HybridAiExamGrader.resolveHybridExamCode(
+                null, "101", listOf("101")
+            )
+        )
     }
 
     @Test

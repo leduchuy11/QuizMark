@@ -452,7 +452,7 @@
     <string name="debug_dataset_help">Cách dùng: bật công tắc → quét phiếu mẫu 1–6 (kể cả phiếu ô tròn AI) → \"Xuất dữ liệu\" → chọn Google Drive, lưu vào thư mục quizmark-ml/data.</string>
     <string name="scan_template_unsupported">Mẫu phiếu này chưa được hỗ trợ. Vui lòng chọn mẫu 1–6.</string>
     <string name="ai_grading_loading">AI đang đọc và chấm bài...</string>
-    <string name="ai_grading_loading_sub">Đang xử lý trực tiếp trên máy (offline)...</string>
+    <string name="ai_grading_loading_sub">Vui lòng đợi trong giây lát (khoảng 3–8 giây)</string>
     <string name="ai_capture_decode_error">Không thể đọc ảnh vừa chụp. Vui lòng chụp lại!</string>
     <string name="scan_cannot_grade">Chưa thể chấm bài</string>
     <string name="scan_retry">Quét lại</string>

@@ -7,11 +7,12 @@ import com.example.quizmark.data.model.FinalGradingResult
 import com.example.quizmark.data.model.ScanResult
 import com.example.quizmark.data.model.ThptExamCodeModel
 import com.example.quizmark.data.model.ThptExamConfig
+import com.example.quizmark.data.remote.AiGradingApiClient
 import com.example.quizmark.data.repository.ExamListRepository
 import com.example.quizmark.data.repository.ExamRepository
 import com.example.quizmark.data.repository.HistoryRepository
 import com.example.quizmark.util.AiResultSheetRenderer
-import com.example.quizmark.util.scanner.OfflineAiExamGrader
+import com.example.quizmark.util.scanner.HybridAiExamGrader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +47,7 @@ class GradingViewModel @Inject constructor(
     private val examRepository: ExamRepository,
     private val examListRepository: ExamListRepository,
     private val historyRepository: HistoryRepository,
+    private val aiGradingApiClient: AiGradingApiClient,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -216,9 +218,10 @@ class GradingViewModel @Inject constructor(
                     examListRepository.getAllClassroomsFlow().firstOrNull().orEmpty()
                 }.getOrDefault(emptyList())
 
-                val evaluated = OfflineAiExamGrader.grade(
+                val evaluated = HybridAiExamGrader.grade(
                     exam = basicExam,
                     sourceBitmap = capturedBitmap,
+                    apiClient = aiGradingApiClient,
                     roster = roster,
                     classrooms = classrooms
                 )

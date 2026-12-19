@@ -4,14 +4,14 @@ import com.example.quizmark.util.scanner.BubbleState
 import com.example.quizmark.util.scanner.ExamProcessorFactory
 
 const val AI_TEMPLATE_ID = 6
-const val AI_GALLERY_MAX_ITEMS = 50
+const val AI_GALLERY_MAX_ITEMS = 10
 const val AI_SHEET_STYLE_BUBBLE_GRID = "bubble_grid"
 const val AI_SHEET_STYLE_FREEFORM = "freeform_text"
 
 /**
  * Kiểm tra mẫu phiếu được hỗ trợ chấm trong app:
  * - Mẫu 1..5: Quét offline bằng OpenCV 4 góc + ngưỡng 50%
- * - Mẫu 6: Chấm 100% offline bằng YOLO11n Layout + OpenCV Grid + BubbleNet ONNX + ML Kit OCR
+ * - Mẫu 6: Chấm Hybrid bằng API Gemini/Groq (AWS Lambda) kết hợp OpenCV chuẩn hóa sáng + BubbleNet v2 ONNX
  */
 fun isSupportedGradingTemplate(templateId: Int): Boolean =
     ExamProcessorFactory.supports(templateId) || templateId == AI_TEMPLATE_ID

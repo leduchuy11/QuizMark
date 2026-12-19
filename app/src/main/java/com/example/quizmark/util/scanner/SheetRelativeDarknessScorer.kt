@@ -68,22 +68,29 @@ object SheetRelativeDarknessScorer {
         for (i in group.indices) {
             val m = group[i]
             val probs = m.onnxProbs
-            if (probs != null && probs.size == 3 && probs.all { it.isFinite() }) {
-                val bestIdx = probs.indices.maxByOrNull { probs[it] } ?: 0
-                val bestProb = probs[bestIdx]
-                if (bestProb >= 0.55f) {
-                    states[i] = when (bestIdx) {
-                        1 -> BubbleState.FILLED
-                        2 -> BubbleState.ERASED
-                        else -> BubbleState.EMPTY
-                    }
-                    continue
-                }
+            val hasValidProbs = probs != null && probs.size == 3 && probs.all { it.isFinite() }
+
+            // Chốt chặn vật lý: ô thực sự có độ sáng ngang nền giấy trống thì KHÔNG BAO GIỜ là FILLED hay ERASED
+            // (tránh false-positive của CNN khi viền vòng tròn/chữ in đậm trong ô trống).
+            if (m.darkness < emptyBaseline + 9.0 && m.darkness < adaptiveThreshold) {
+                states[i] = BubbleState.EMPTY
+                continue
             }
-            states[i] = if (m.darkness >= adaptiveThreshold) BubbleState.FILLED else BubbleState.EMPTY
+
+            if (hasValidProbs) {
+                val p = probs!!
+                when {
+                    p[2] >= 0.55f -> states[i] = BubbleState.ERASED
+                    m.darkness >= adaptiveThreshold && (p[1] >= 0.50f || p[0] < 0.55f) -> states[i] = BubbleState.FILLED
+                    m.darkness >= emptyBaseline + 10.0 -> states[i] = BubbleState.ERASED
+                    else -> states[i] = BubbleState.EMPTY
+                }
+            } else {
+                states[i] = if (m.darkness >= adaptiveThreshold) BubbleState.FILLED else BubbleState.EMPTY
+            }
         }
 
-        // Nếu có >= 2 ô FILLED nhưng 1 ô yếu hơn rõ rệt so với ô đậm nhất → xem xét coi là vết tẩy
+        // Nếu có >= 2 ô FILLED nhưng 1 ô yếu hơn rõ rệt so với ô đậm nhất → coi là vết tẩy (ERASED)
         val filledIndices = states.indices.filter { states[it] == BubbleState.FILLED }
         if (filledIndices.size >= 2) {
             val maxDark = filledIndices.maxOf { group[it].darkness }

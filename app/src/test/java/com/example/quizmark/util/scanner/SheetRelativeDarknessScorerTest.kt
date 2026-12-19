@@ -74,18 +74,33 @@ class SheetRelativeDarknessScorerTest {
     }
 
     @Test
-    fun v2ModeTrustsHighConfidenceThreeClassPredictions() {
+    fun v2ModeTrustsHighConfidenceThreeClassPredictionsAndRejectsEmptyFalsePositives() {
         val groups = listOf(
             listOf(
                 m(22.0, floatArrayOf(0.05f, 0.05f, 0.90f)), // ERASED bởi v2
-                m(25.0, floatArrayOf(0.02f, 0.96f, 0.02f)), // FILLED bởi v2 (bút chì nhạt)
-                m(-5.0, floatArrayOf(0.98f, 0.01f, 0.01f)),
-                m(-6.0, floatArrayOf(0.99f, 0.01f, 0.00f))
+                m(25.0, floatArrayOf(0.01f, 0.98f, 0.01f)), // FILLED bởi v2 (bút chì nhạt)
+                m(-8.5, floatArrayOf(0.20f, 0.72f, 0.08f)), // Ô trống bị v2 đoán nhầm F=0.72 -> phải chặn về EMPTY!
+                m(-9.0, floatArrayOf(0.99f, 0.01f, 0.00f))
             )
         )
         val scored = SheetRelativeDarknessScorer.scoreGroups(groups, isV2NormalizedModel = true)
         assertEquals(1, scored[0].selectedIndex)
+        assertFalse(scored[0].isDuplicateError)
         assertEquals(BubbleState.ERASED, scored[0].states[0])
         assertEquals(BubbleState.FILLED, scored[0].states[1])
+        assertEquals(BubbleState.EMPTY, scored[0].states[2])
+        assertEquals(BubbleState.EMPTY, scored[0].states[3])
+    }
+
+    @Test
+    fun stripsOuterCircledRowLabelColumnsFromDigitGrids() {
+        val thptSbdWithLeftLabel = listOf(720.3, 747.5, 769.1, 790.8, 812.3, 833.3, 854.2, 875.5, 896.8)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8), AiBubbleGridExtractor.filterDigitColumnIndices(thptSbdWithLeftLabel))
+
+        val thptCodeWithRightLabel = listOf(949.3, 970.9, 991.8, 1012.8, 1042.5)
+        assertEquals(listOf(0, 1, 2, 3), AiBubbleGridExtractor.filterDigitColumnIndices(thptCodeWithRightLabel))
+
+        val cleanSbd = listOf(100.0, 125.0, 150.0, 175.0, 200.0, 225.0)
+        assertEquals(listOf(0, 1, 2, 3, 4, 5), AiBubbleGridExtractor.filterDigitColumnIndices(cleanSbd))
     }
 }

@@ -454,7 +454,7 @@
     <string name="debug_dataset_help">How to use: turn on the switch → scan template 1–6 sheets (including AI bubble sheets) → \"Export data\" → choose Google Drive and save to the quizmark-ml/data folder.</string>
     <string name="scan_template_unsupported">This sheet template is not supported. Please choose template 1–6.</string>
     <string name="ai_grading_loading">AI is reading and grading...</string>
-    <string name="ai_grading_loading_sub">Processing locally on device (offline)...</string>
+    <string name="ai_grading_loading_sub">Please wait a moment (about 3–8 seconds)</string>
     <string name="ai_capture_decode_error">Could not decode captured photo. Please try again!</string>
     <string name="scan_cannot_grade">Unable to grade</string>
     <string name="scan_retry">Scan again</string>

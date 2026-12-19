@@ -132,10 +132,6 @@ dependencies {
     // OpenCV cho Android
     implementation("com.quickbirdstudios:opencv:4.5.3.0")
 
-    // Chấm Mẫu 6 hoàn toàn offline: ONNX Runtime chạy YOLO11n layout + ML Kit OCR đọc SBD/Mã đề khi không có lưới tô 0-9
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
-    implementation("com.google.mlkit:text-recognition:16.0.1")
-
     // Firebase Storage (Lưu trữ ảnh trên đám mây)
     implementation("com.google.firebase:firebase-storage")
 
