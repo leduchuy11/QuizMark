@@ -15,7 +15,10 @@ val localProps = Properties().apply {
         propFile.inputStream().use { load(it) }
     }
 }
-val aiApiBaseUrl: String = localProps.getProperty("AI_API_BASE_URL", "").trim()
+val defaultAiApiBaseUrl = "https://lw3dd8viu0.execute-api.ap-southeast-2.amazonaws.com"
+val aiApiBaseUrl: String = localProps.getProperty("AI_API_BASE_URL", "")
+    .trim()
+    .ifEmpty { defaultAiApiBaseUrl }
     .replace("\\", "\\\\")
     .replace("\"", "\\\"")
 
