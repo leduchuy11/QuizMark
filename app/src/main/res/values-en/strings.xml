@@ -35,6 +35,11 @@
     <string name="email_not_verified">Please check your inbox and verify your email before signing in.</string>
     <string name="email_not_found">This email is not registered in the system.</string>
     <string name="verify_email_sent">Registration successful! Please check your email to verify your account.</string>
+    <string name="account_disabled_title">Account Locked</string>
+    <string name="account_disabled_default_desc">Your account has been locked by an administrator and cannot sign in. Please contact support for assistance.</string>
+    <string name="account_disabled_session_desc">Your account has been locked by an administrator. You can no longer perform any actions and must exit to the sign-in screen.</string>
+    <string name="account_disabled_reason_format">Reason: %1$s</string>
+    <string name="btn_confirm_exit_login">Confirm &amp; Exit</string>
 
     <string name="tab_home">Home</string>
     <string name="tab_exam">Exams</string>

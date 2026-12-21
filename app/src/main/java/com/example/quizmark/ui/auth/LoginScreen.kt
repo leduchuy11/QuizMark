@@ -64,10 +64,13 @@ fun LoginScreen(
     var toastType by remember { mutableStateOf(ToastType.SUCCESS) }
     var showToast by remember { mutableStateOf(false) }
 
+    var showAccountDisabledDialog by remember { mutableStateOf(false) }
+    var accountDisabledReason by remember { mutableStateOf<String?>(null) }
+
     val authState by viewModel.authState.collectAsState()
 
     LaunchedEffect(authState) {
-        when (authState) {
+        when (val state = authState) {
             is AuthState.Success -> {
                 toastMessage = context.getString(R.string.login_success)
                 toastType = ToastType.SUCCESS
@@ -76,9 +79,13 @@ fun LoginScreen(
                 onLoginSuccess()
                 viewModel.resetState()
             }
+            is AuthState.AccountDisabled -> {
+                accountDisabledReason = state.reason
+                showAccountDisabledDialog = true
+                viewModel.resetState()
+            }
             is AuthState.Error -> {
-                val errorId = (authState as AuthState.Error).message
-                toastMessage = context.getString(errorId)
+                toastMessage = context.getString(state.message)
                 toastType = ToastType.ERROR
                 showToast = true
                 viewModel.resetState()
@@ -287,6 +294,17 @@ fun LoginScreen(
                 .padding(bottom = 32.dp)
         ) {
             CustomToastUI(message = toastMessage, type = toastType)
+        }
+
+        if (showAccountDisabledDialog) {
+            AccountDisabledDialog(
+                isBlockingSession = false,
+                reason = accountDisabledReason,
+                onConfirm = {
+                    showAccountDisabledDialog = false
+                    accountDisabledReason = null
+                }
+            )
         }
     }
 }

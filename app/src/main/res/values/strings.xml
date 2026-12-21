@@ -33,6 +33,11 @@
     <string name="email_not_verified">Vui lòng kiểm tra hộp thư và xác thực email trước khi đăng nhập.</string>
     <string name="email_not_found">Email chưa được đăng ký trong hệ thống.</string>
     <string name="verify_email_sent">Đăng ký thành công! Vui lòng kiểm tra email để xác thực.</string>
+    <string name="account_disabled_title">Tài khoản đã bị khóa</string>
+    <string name="account_disabled_default_desc">Tài khoản của bạn đã bị quản trị viên khóa và không thể đăng nhập. Vui lòng liên hệ quản trị viên để được hỗ trợ.</string>
+    <string name="account_disabled_session_desc">Tài khoản của bạn đã bị quản trị viên khóa. Bạn không thể tiếp tục thao tác trong ứng dụng và bắt buộc thoát về màn hình đăng nhập.</string>
+    <string name="account_disabled_reason_format">Lý do: %1$s</string>
+    <string name="btn_confirm_exit_login">Đồng ý &amp; Thoát</string>
 
     <string name="tab_home">Trang chủ</string>
     <string name="tab_exam">Đề</string>
